@@ -1,0 +1,23 @@
+# ROS 2 workspace
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/
+
+# Python
+__pycache__/
+.pytest_cache/
+
+# Data, recordings and model artifacts (never commit datasets)
+/data/
+*.mcap
+*.onnx
+*.plan
+*.engine
+*.pt
+*.pth
+
+# Local
+.env
+.DS_Store
+.vscode/
+.idea/
