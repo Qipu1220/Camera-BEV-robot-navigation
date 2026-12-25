@@ -1,0 +1,9 @@
+services:
+  scenarios:
+    build: {context: ., dockerfile: docker/Dockerfile}
+    image: camera-bev-robot-navigation:dev
+    init: true
+  unit-tests:
+    build: {context: ., dockerfile: docker/Dockerfile}
+    image: camera-bev-robot-navigation:dev
+    command: /repo/scripts/run_unit_tests.sh
