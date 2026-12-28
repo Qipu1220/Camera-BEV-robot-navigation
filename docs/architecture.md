@@ -4,11 +4,10 @@ Solid boxes exist today. Dashed boxes are planned.
 
 ```mermaid
 flowchart LR
-  cam[Cameras]:::planned --> bev[bev_perception<br/>C++ / TensorRT, stand-in model]
+  cam[Cameras]:::planned --> bev[bev_perception<br/>C++ / TensorRT, stand-in model, tracker]
   run -- synthetic camera images --> bev
-  bev -- perception/obstacles, no velocity --> sup
-  bev --> track[Tracking]:::planned
-  track -- perception/obstacles --> sup[safety_supervisor]
+  run -- odom --> bev
+  bev -- perception/obstacles --> sup[safety_supervisor]
   bev --> costmap[Nav2 costmap plugin]:::planned
   costmap --> nav[Nav2]:::planned
   nav -- cmd_vel_nav --> sup
@@ -28,7 +27,7 @@ data source changes.
 |---|---|---|
 | `perception/obstacles` | `robot_interfaces/TrackedObstacleArray` | In `base_link`; stamped with **capture** time |
 | `camera/{front,rear,left,right}/image` | `sensor_msgs/Image` | Packed `rgb8` at the model input size; stamped with capture time |
-| `odom` | `nav_msgs/Odometry` | Measured velocity |
+| `odom` | `nav_msgs/Odometry` | Measured velocity and pose; the pose may drift but must not jump |
 | `cmd_vel_nav` | `geometry_msgs/TwistStamped` | Planner request; Nav2 needs `enable_stamped_cmd_vel: true` |
 | `cmd_vel` | `geometry_msgs/TwistStamped` | Only the supervisor publishes this |
 | `safety/status` | `robot_interfaces/SafetyStatus` | Action, reason, time to collision |
@@ -41,6 +40,11 @@ data source changes.
 - The four images of one moment are processed together. If a camera is missing for
   50 ms, the rest are processed and that sector is reported as not visible.
 - Every occupied cell is covered by a circle, one per 0.5 m tile.
+- Touching cells form one object. A Kalman filter per object estimates its velocity
+  in the odometry frame, so the motion of the robot cancels out. A velocity is
+  reported from the third detection on; a lost object is kept for 0.5 s.
+- Objects over 2 m in radius or cut by the grid border count as static, because
+  their visible centre moves with the view. Without odometry everything does.
 - `make_proxy_model` writes the stand-in model. It is not trained: it projects the
   floor and looks for the red discs that `scenario_runner --camera` draws.
 
@@ -64,7 +68,10 @@ Evaluated in order at 20 Hz. The first STOP wins.
   robot also needs an independent hardware stop (safety-rated sensor, E-stop)
   and a motor controller that halts when `cmd_vel` stops arriving.
 - Obstacles are circles with constant velocity; the base is differential drive.
-- `bev_node` reports zero velocity until there is a tracker, so moving people and
-  forklifts are treated as static. Do not use it around either.
+- The tracker has only been tested on simulated discs. For the first 0.2 s, and while
+  someone touches a shelf or another large object in the grid, a moving person
+  counts as static. Two people who touch are one object.
+- An object that is partly hidden, for example when a camera is lost, can get a
+  wrong velocity for a moment.
 - `bev_node` cannot report cells that no camera sees, such as right next to the robot.
 - The supervisor cannot react to an obstacle that perception does not report.

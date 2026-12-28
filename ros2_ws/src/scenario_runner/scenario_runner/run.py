@@ -113,7 +113,7 @@ class Runner(Node):
         for sector in SECTORS:
             visible = world.t < scenario.camera_lost.get(sector, math.inf)
             setattr(msg, f"{sector}_visible", visible)
-        for i, (actor, x, y, vx, vy) in enumerate(world.obstacles()):
+        for i, (actor, x, y, vx, vy) in enumerate(world.obstacles(), 1):
             if world.t < actor.visible_from:
                 continue
             msg.obstacles.append(TrackedObstacle(
@@ -187,19 +187,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scenario", nargs="*", help=f"any of: {', '.join(names)}")
     parser.add_argument("--camera", action="store_true",
-                        help="render images for bev_perception instead of ground truth; "
-                             "skips moving obstacles, which need a tracker")
+                        help="render images for bev_perception instead of ground truth")
     args = parser.parse_args(rclpy.utilities.remove_ros_args(sys.argv)[1:])
     unknown = set(args.scenario) - set(names)
     if unknown:
         parser.error(f"unknown scenario: {', '.join(sorted(unknown))}")
 
     selected = [s for s in SCENARIOS if not args.scenario or s.name in args.scenario]
-    if args.camera:
-        moving = [s.name for s in selected if any(a.vx or a.vy for a in s.actors)]
-        if args.scenario and moving:
-            parser.error(f"not supported with --camera: {', '.join(moving)}")
-        selected = [s for s in selected if s.name not in moving]
 
     rclpy.init()
     node = Runner(camera=args.camera)

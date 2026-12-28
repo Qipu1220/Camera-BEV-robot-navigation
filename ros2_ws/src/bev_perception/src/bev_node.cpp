@@ -1,19 +1,24 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <memory>
 #include <stdexcept>
 #include <string>
 
 #include "bev_perception/engine.hpp"
+#include "bev_perception/pose_buffer.hpp"
 #include "bev_perception/postprocess.hpp"
+#include "bev_perception/tracker.hpp"
+#include "nav_msgs/msg/odometry.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "robot_interfaces/msg/tracked_obstacle_array.hpp"
 #include "sensor_msgs/msg/image.hpp"
 
 namespace bev_perception
 {
+using nav_msgs::msg::Odometry;
 using robot_interfaces::msg::TrackedObstacle;
 using robot_interfaces::msg::TrackedObstacleArray;
 using sensor_msgs::msg::Image;
@@ -31,7 +36,8 @@ public:
     tile_cells_(declare_parameter<int>("tile_cells", 5)),
     sync_tolerance_(declare_parameter<double>("sync_tolerance", 0.02)),
     partial_timeout_(declare_parameter<double>("partial_timeout", 0.05)),
-    engine_(declare_parameter<std::string>("model_path", ""), declare_parameter<bool>("fp16", true))
+    engine_(declare_parameter<std::string>("model_path", ""), declare_parameter<bool>("fp16", true)),
+    tracker_(load_tracker_config())
   {
     if (tile_cells_ < 1) {throw std::invalid_argument("tile_cells must be positive");}
     if (engine_.cameras() != kCameras.size()) {
@@ -47,6 +53,9 @@ public:
         std::string("camera/") + kCameras[i] + "/image", rclcpp::SensorDataQoS().keep_last(1),
         [this, i](Image::ConstSharedPtr image) {on_image(i, std::move(image));});
     }
+    odometry_sub_ = create_subscription<Odometry>(
+      "odom", rclcpp::SensorDataQoS().keep_last(10),
+      [this](Odometry::ConstSharedPtr m) {on_odometry(*m);});
     // Publishes with the cameras that did arrive when one of them is lost.
     timer_ = create_wall_timer(std::chrono::milliseconds(10), [this]() {process(true);});
     RCLCPP_INFO(
@@ -55,6 +64,32 @@ public:
   }
 
 private:
+  TrackerConfig load_tracker_config()
+  {
+    TrackerConfig c;
+    const auto load = [this](const char * name, auto & value) {
+        value = declare_parameter(std::string("tracker.") + name, value);
+      };
+    load("measurement_noise", c.measurement_noise);
+    load("acceleration_noise", c.acceleration_noise);
+    load("min_hits", c.min_hits);
+    load("coast_time", c.coast_time);
+    load("max_radius", c.max_radius);
+    load("min_speed", c.min_speed);
+    return c;
+  }
+
+  void on_odometry(const Odometry & m)
+  {
+    const auto & p = m.pose.pose.position;
+    const auto & q = m.pose.pose.orientation;
+    const double yaw = std::atan2(
+      2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z));
+    poses_.add(
+      rclcpp::Time(m.header.stamp).seconds(), {p.x, p.y, yaw},
+      m.twist.twist.linear.x, m.twist.twist.angular.z);
+  }
+
   void on_image(std::size_t camera, Image::ConstSharedPtr image)
   {
     // Dropping a bad image makes its sector blind, which the supervisor handles.
@@ -118,15 +153,23 @@ private:
     message.rear_visible = visible[1];
     message.left_visible = visible[2];
     message.right_visible = visible[3];
-    for (const auto & c : extract_obstacles(engine_.infer(), grid_, threshold_, tile_cells_)) {
+    const auto pose = poses_.at(oldest.seconds());
+    if (!pose) {
+      RCLCPP_WARN_THROTTLE(
+        get_logger(), *get_clock(), 1000, "no odometry for the images: velocities are zero");
+    }
+    const auto objects = extract_objects(engine_.infer(), grid_, threshold_, tile_cells_);
+    for (const auto & m : tracker_.update(objects, pose, oldest.seconds())) {
       TrackedObstacle o;
-      o.id = c.id;
+      o.id = m.id;
       o.class_id = TrackedObstacle::UNKNOWN;
-      o.confidence = static_cast<float>(c.confidence);
-      o.x = static_cast<float>(c.x);
-      o.y = static_cast<float>(c.y);
-      o.radius = static_cast<float>(c.radius);
-      message.obstacles.push_back(o);  // no tracker yet: velocity stays zero
+      o.confidence = static_cast<float>(m.circle.confidence);
+      o.x = static_cast<float>(m.circle.x);
+      o.y = static_cast<float>(m.circle.y);
+      o.vx = static_cast<float>(m.vx);
+      o.vy = static_cast<float>(m.vy);
+      o.radius = static_cast<float>(m.circle.radius);
+      message.obstacles.push_back(o);
     }
     publisher_->publish(message);
   }
@@ -137,12 +180,15 @@ private:
   double sync_tolerance_;
   double partial_timeout_;
   Engine engine_;
+  Tracker tracker_;
+  PoseBuffer poses_;
   Grid grid_;
   std::array<Image::ConstSharedPtr, kCameras.size()> images_;
   rclcpp::Time processed_{0, 0, RCL_ROS_TIME};
 
   rclcpp::Publisher<TrackedObstacleArray>::SharedPtr publisher_;
   std::array<rclcpp::Subscription<Image>::SharedPtr, kCameras.size()> subscriptions_;
+  rclcpp::Subscription<Odometry>::SharedPtr odometry_sub_;
   rclcpp::TimerBase::SharedPtr timer_;
 };
 }  // namespace bev_perception
