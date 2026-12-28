@@ -7,8 +7,8 @@ ROS 2, TensorRT and Isaac Sim.
 > simulation with ground-truth obstacles. The camera pipeline runs on TensorRT with
 > a hand-made stand-in for the BEV model and tracks moving obstacles. Nav2 drives to
 > goals in the same 2D simulation, planning on a simulated LiDAR, or in an Isaac Sim
-> warehouse. The code to record data and train the BEV model exists, but no model has
-> been trained on Isaac Sim images yet, and nothing has run on a Jetson or a real robot.
+> warehouse. A BEV model has been trained on Isaac Sim images, but it does not drive the
+> robot there yet, and nothing has seen a real camera, a Jetson or a real robot.
 
 ## Try it
 
@@ -93,17 +93,31 @@ from another building, because neighbouring poses in the same one look alike.
 
 ```bash
 export ACCEPT_EULA=Y
-docker compose --profile isaac run --rm --build isaac-record --samples 10000 /data/train
+docker compose --profile isaac run --rm --build isaac-record --samples 5000 /data/train
 docker compose --profile isaac down
 export ISAAC_ENVIRONMENT=/Isaac/Environments/Simple_Warehouse/warehouse.usd ISAAC_ORIGIN="0 0 0"
 docker compose --profile isaac run --rm isaac-record --samples 1000 /data/val
 docker compose --profile isaac down
 docker compose --profile train run --rm --build train \
-  python train.py --train /data/train --val /data/val
+  python train.py --train /data/train --val /data/val --batch 16
 ```
 
-This writes `models/bev.onnx`. **These GPU steps have not been run yet.** The origin must
-be on free floor; the recorder stops if it is not. Images take about 1.2 MB per sample.
+This writes `models/bev.onnx`. The origin must be on free floor; the recorder stops if it
+is not. It also stops when something else keeps the GPU busy for 10 s; run it again to add
+the missing samples. Images take about 1.2 MB per sample. On a DGX Spark, recording took
+about 0.5 s per sample and the 30 epochs about an hour.
+
+Result on the 1000 validation samples, which also chose the best epoch (16 of 30):
+
+| | |
+|---|---|
+| IoU of occupied cells, ±10 m | 0.67 |
+| Occupied cells found within 5 m, one cell of error allowed | 98.1% |
+| Free cells within 5 m reported as occupied | 0.03% |
+
+Both buildings come from the same NVIDIA set, with the same people and cylinders, so expect
+less elsewhere. The largest errors are at a loaded pallet jack, which the training building
+does not show: it is seen, but placed one or two cells too far away.
 
 ## What is here
 
@@ -128,7 +142,7 @@ be on free floor; the recorder stops if it is not. Images take about 1.2 MB per 
 - [x] Isaac Sim warehouse (sensors only; the robot has no physics)
 - [x] Ground-truth BEV from the simulator
 - [x] Recorder and training code for the BEV model
-- [ ] BEV occupancy model trained on ±10 m indoor data
+- [x] BEV occupancy model trained on ±10 m indoor data (simulated)
 - [x] Stop-event recording and replay (MCAP)
 - [ ] Latency and thermal benchmarks on Jetson Orin
 

@@ -2,6 +2,7 @@ import itertools
 import sys
 
 import numpy as np
+import onnx
 import onnxruntime
 import pytest
 import torch
@@ -101,6 +102,9 @@ def test_the_exported_model_keeps_the_contract_and_the_result(tmp_path):
         "images", "tensor(uint8)", [4, HEIGHT, WIDTH, 3])
     assert (returned.name, returned.type, returned.shape) == (
         "occupancy", "tensor(float)", [1, 1, bev.CELLS, bev.CELLS])
+    # TensorRT rejects any other operation on uint8.
+    nodes = onnx.load(tmp_path / "bev.onnx").graph.node
+    assert [node.op_type for node in nodes if "images" in node.input] == ["Cast"]
     images, _ = sample(DISCS)
     occupancy, = session.run(None, {"images": images})
     with torch.inference_mode():

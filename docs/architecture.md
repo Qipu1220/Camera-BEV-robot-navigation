@@ -71,6 +71,8 @@ data source changes.
 - Training blanks a camera at times, as `bev_node` does when an image is missing.
 - `evaluate.py` measures an ONNX file. Its recall counts cells, not objects, so it is
   not the number of UC-01.
+- Of the occupied cells, the trained model finds 98–99% up to 5 m, 95% from 5 m to 7 m and
+  87% from 7 m to 10 m (every fourth validation sample, one cell of error allowed).
 
 ## Navigation
 
