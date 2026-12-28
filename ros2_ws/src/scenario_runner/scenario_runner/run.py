@@ -202,11 +202,13 @@ def main():
                       help="render images for bev_perception instead of ground truth")
     mode.add_argument("--nav", action="store_true",
                       help="let Nav2 drive to goals, using simulated LiDAR")
+    mode.add_argument("--isaac", action="store_true",
+                      help="like --nav, with the sensors of Isaac Sim")
     args = parser.parse_args(rclpy.utilities.remove_ros_args(sys.argv)[1:])
-    if args.nav:
+    if args.nav or args.isaac:
         # Imported here so that the other modes do not need Nav2.
-        from scenario_runner.nav import NAV_SCENARIOS, NavRunner
-        scenarios, runner = NAV_SCENARIOS, NavRunner
+        from scenario_runner.nav import NAV_SCENARIOS, IsaacRunner, NavRunner
+        scenarios, runner = NAV_SCENARIOS, IsaacRunner if args.isaac else NavRunner
     else:
         scenarios, runner = SCENARIOS, Runner
     names = [s.name for s in scenarios]
@@ -226,8 +228,8 @@ def main():
         if args.camera and not node.wait_for_perception():
             print("bev_perception is not publishing perception/obstacles", file=sys.stderr)
             return 2
-        if args.nav and not node.wait_for_nav2():
-            print("Nav2 did not become active", file=sys.stderr)
+        if (args.nav or args.isaac) and not node.wait_for_nav2():
+            print("Nav2 or its sensors did not become active", file=sys.stderr)
             return 2
         results = []
         for scenario in selected:

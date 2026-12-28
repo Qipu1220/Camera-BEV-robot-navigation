@@ -3,7 +3,7 @@ import math
 import numpy as np
 import pytest
 
-from scenario_runner.lidar import ANGLES, BEAMS, scan
+from scenario_runner.lidar import ANGLES, BEAMS, clearance, scan
 from scenario_runner.world import shelf
 
 AHEAD = BEAMS // 2
@@ -36,3 +36,9 @@ def test_a_shelf_has_no_gaps():
     ranges = scan([(a.x, a.y, a.radius) for a in actors])
     across = (ANGLES > math.radians(25)) & (ANGLES < math.radians(120))
     assert np.isfinite(ranges[across]).all()
+
+
+def test_clearance_is_measured_from_the_footprint():
+    assert clearance(scan([]), 0.4, 0.3) == math.inf
+    assert clearance(scan([(3.0, 0.0, 0.5)]), 0.4, 0.3) == pytest.approx(2.1)
+    assert clearance(scan([(0.0, -2.0, 0.5)]), 0.4, 0.3) == pytest.approx(1.2)
