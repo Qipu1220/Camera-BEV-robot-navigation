@@ -294,7 +294,7 @@ class IsaacRunner(NavRunner):
     def _sensor_checks(self):
         enough = SENSOR_YIELD * self.sensors["expected"]
         gap = self.sensors["min_scan_clearance_m"]
-        votes = self.bev_votes
+        votes = Counter(self.sensors["bev_votes"])  # missing keys read zero
         judged = votes["confirmed"] + votes["contradicted"]
         return {
             "scan_margin_kept": gap is None or gap >= MARGIN - SCAN_SLACK,

@@ -43,6 +43,20 @@ def test_what_is_behind_an_obstacle_is_unknown(x, y):
     assert grid[cell(-x, -y)] == FREE
 
 
+@pytest.mark.parametrize("yaw", np.radians([0, 3, 10, 30]))
+@pytest.mark.parametrize("face", [1.0, 1.5])
+def test_the_face_of_a_shelf_along_the_aisle_is_seen(face, yaw):
+    truth = GroundTruth(StaticLayer(boxes((-24.0, 24.0, face, face + 1.0))))
+    occupied, _ = truth.occupancy([], (0.0, 0.0, yaw))
+    grid = truth.grid([], (0.0, 0.0, yaw))
+    behind = math.sin(yaw) * X + math.cos(yaw) * Y - face
+    front = np.pad(~occupied & (behind < 0), 1)
+    surface = occupied & (front[:-2, 1:-1] | front[2:, 1:-1] | front[1:-1, :-2])
+    assert surface.sum() > 150
+    assert (grid[surface] == OCCUPIED).mean() > 0.9  # the rest is behind steps of the raster
+    assert (grid[behind > 0.3] == UNKNOWN).all()
+
+
 def test_a_small_object_does_not_fall_between_cells():
     assert (GroundTruth().grid([(3.0, 0.0, 0.01)]) == OCCUPIED).any()
 

@@ -76,6 +76,7 @@ robot and the obstacles and judges the result, so the scenarios are those of `--
   steps behind, about 0.17 s from pose to image on a DGX Spark; `RENDER_DELAY` accounts
   for this and must be measured again after an Isaac Sim update.
 - The LiDAR casts rays against collision shapes. It has no noise or reflectivity.
+  Visible meshes of the building without a collision shape get one at the start.
 - The cameras have the geometry of `cameras.py`. Nothing reads the images yet, because
   the stand-in model only knows red discs; the scenarios check that they arrive.
 - `sim/bev` is what a perfect model would return for the images with the same stamp.

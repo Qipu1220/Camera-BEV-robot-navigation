@@ -82,6 +82,7 @@ class Warehouse:
         self.pose = (0.0, 0.0, 0.0)
         room = self.stage.DefinePrim("/World/warehouse", "Xform")
         room.GetReferences().AddReference(self.assets + environment)
+        self._add_missing_colliders(room)
         UsdLux.DomeLight.Define(self.stage, "/World/light").CreateIntensityAttr(300.0)
 
         self.robot = UsdGeom.Xform.Define(self.stage, "/World/odom/robot").GetPrim()
@@ -93,6 +94,22 @@ class Warehouse:
         person.scale.x = person.scale.y = 0.6
         person.scale.z = 1.8
         self.update([person])
+
+    @staticmethod
+    def _add_missing_colliders(room):
+        """Let the LiDAR and the BEV grid find every mesh that the cameras see."""
+        # Prims inside an instance cannot be edited.
+        while instances := [p for p in Usd.PrimRange(room) if p.IsInstance()]:
+            for prim in instances:
+                prim.SetInstanceable(False)
+        for prim in list(Usd.PrimRange(room)):
+            if not prim.IsA(UsdGeom.Mesh):
+                continue
+            mesh = UsdGeom.Imageable(prim)
+            if (mesh.ComputeVisibility() != UsdGeom.Tokens.invisible
+                    and mesh.ComputePurpose() in (UsdGeom.Tokens.default_,
+                                                  UsdGeom.Tokens.render)):
+                UsdPhysics.CollisionAPI.Apply(prim).CreateCollisionEnabledAttr().Set(True)
 
     def _add_camera(self, name):
         x, y, yaw = cameras.MOUNTS[name]
