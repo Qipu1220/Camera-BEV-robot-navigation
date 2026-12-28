@@ -52,8 +52,23 @@ data source changes.
   reported from the third detection on; a lost object is kept for 0.5 s.
 - Objects over 2 m in radius or cut by the grid border count as static, because
   their visible centre moves with the view. Without odometry everything does.
+- `camera_pipeline.launch.py` takes the ONNX file as `model`; the default is the stand-in.
 - `make_proxy_model` writes the stand-in model. It is not trained: it projects the
   floor and looks for the red discs that `scenario_runner --camera` draws.
+
+### Training
+
+- `record_dataset` jumps to random scenes. The next pose and the obstacles go to free
+  cells of the current true grid, so the robot cannot end up in a rack or outside.
+  The renderer blends frames over time, so each scene is shown for some frames first.
+- `training/model.py` looks up image features at four heights above every cell, averages
+  them over the cameras that see the point, and runs a small U-Net on the grid.
+- It learns three classes: free, occupied and not seen. The exported model returns only
+  the probability of occupied, as `engine.hpp` asks. A cell that is hidden therefore
+  reads as not occupied, and `bev_node` does not say that it is unknown.
+- Training blanks a camera at times, as `bev_node` does when an image is missing.
+- `evaluate.py` measures an ONNX file. Its recall counts cells, not objects, so it is
+  not the number of UC-01.
 
 ## Navigation
 
@@ -120,5 +135,7 @@ Evaluated in order at 20 Hz. The first STOP wins.
   counts as static. Two people who touch are one object.
 - While the visible part of an object grows or shrinks quickly, it counts as static.
   Slower changes, for example behind another object, can still give a wrong velocity.
+- The cameras sit at 1 m and their top image row looks straight ahead, so nothing above
+  1 m is ever in an image. An overhang above that height is invisible.
 - `bev_node` cannot report cells that no camera sees, such as right next to the robot.
 - The supervisor cannot react to an obstacle that perception does not report.

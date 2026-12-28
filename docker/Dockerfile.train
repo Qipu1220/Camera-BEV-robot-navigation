@@ -1,0 +1,16 @@
+# Trains the BEV model. The default base needs an NVIDIA GPU; the tests use a plain
+# Python image, which gets the CPU build of PyTorch.
+ARG BASE=nvcr.io/nvidia/pytorch:25.11-py3
+FROM ${BASE}
+
+RUN python -c "import torch" 2>/dev/null \
+  || pip install --no-cache-dir torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu
+RUN pip install --no-cache-dir numpy onnx onnxruntime pytest
+
+# The camera geometry and the grid layout come from the ROS package, without ROS.
+ENV PYTHONPATH=/repo/ros2_ws/src/scenario_runner
+WORKDIR /repo/training
+COPY ros2_ws/src/scenario_runner /repo/ros2_ws/src/scenario_runner
+COPY training /repo/training
+
+CMD ["python", "-m", "pytest", "-q"]

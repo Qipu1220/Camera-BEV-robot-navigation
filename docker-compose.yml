@@ -7,6 +7,26 @@ services:
     build: {context: ., dockerfile: docker/Dockerfile}
     image: camera-bev-robot-navigation:dev
     command: /repo/scripts/run_unit_tests.sh
+  # Tests of the training code, on the CPU.
+  training-tests:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.train
+      args: {BASE: "python:3.12-slim"}
+    image: camera-bev-robot-navigation:train-cpu
+  # Trains on recorded data, for example:
+  #   train python train.py --train /data/train --val /data/val
+  train:
+    profiles: [train]
+    build: {context: ., dockerfile: docker/Dockerfile.train}
+    image: camera-bev-robot-navigation:train
+    init: true
+    shm_size: 8g
+    volumes: ["bev-data:/data", "./models:/models"]
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
   # Camera pipeline with roughly the CPU and memory of a small Jetson Orin.
   # The GPU is not limited, so its timings say nothing about a real Jetson.
   jetson-sim:
@@ -19,6 +39,9 @@ services:
     mem_limit: 8g
     # The Cortex-A725 cores of a DGX Spark; list the slow cores with `lscpu -e`.
     cpuset: ${JETSON_SIM_CPUS:-0-4,10}
+    # BEV_MODEL=/models/bev.onnx runs a trained model instead of the stand-in.
+    environment: {BEV_MODEL: "${BEV_MODEL:-}"}
+    volumes: ["./models:/models:ro"]
     deploy:
       resources:
         reservations:
@@ -38,6 +61,9 @@ services:
     ipc: shareable
     shm_size: 256m
     entrypoint: [/isaac-sim/python.sh, /repo/isaac/sensor_server.py]
+    command: >-
+      --environment ${ISAAC_ENVIRONMENT:-/Isaac/Environments/Simple_Warehouse/full_warehouse.usd}
+      --origin ${ISAAC_ORIGIN:--18 2 0}
     mem_limit: 32g
     volumes:
       - .:/repo:ro
@@ -51,7 +77,7 @@ services:
       resources:
         reservations:
           devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
-  isaac-scenarios:
+  isaac-scenarios: &isaac-client
     profiles: [isaac]
     build: {context: ., dockerfile: docker/Dockerfile}
     image: camera-bev-robot-navigation:dev
@@ -63,6 +89,13 @@ services:
     environment: {FASTRTPS_DEFAULT_PROFILES_FILE: /fastdds.xml, HOME: /tmp}
     volumes: ["./docker/fastdds.xml:/fastdds.xml:ro"]
     depends_on: {isaac-sim: {condition: service_healthy}}
+  # Records training data from Isaac Sim into the volume that `train` reads.
+  isaac-record:
+    <<: *isaac-client
+    entrypoint: [/repo/scripts/record_dataset.sh]
+    command: [/data/train]
+    volumes: ["./docker/fastdds.xml:/fastdds.xml:ro", "bev-data:/data"]
 volumes:
   isaac-kit-cache:
   isaac-cache:
+  bev-data:

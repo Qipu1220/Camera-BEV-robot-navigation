@@ -25,7 +25,7 @@ def cell_centres():
     return np.meshgrid(centres, centres, indexing="ij")
 
 
-def _touches(cells):
+def touches(cells):
     """Return which cells are in `cells` or next to one of them, also diagonally."""
     padded = np.pad(cells, 1)
     rows = padded[:-2] | padded[1:-1] | padded[2:]
@@ -141,7 +141,7 @@ class GroundTruth:
             in_any_image |= in_image
         # A line that grazes a long face enters it far from most of its cells. These are
         # seen as well if the floor right in front of them is.
-        seen |= occupied & in_any_image & _touches(seen & ~occupied)
+        seen |= occupied & in_any_image & touches(seen & ~occupied)
         return np.where(seen & known, np.where(occupied, OCCUPIED, FREE),
                         UNKNOWN).astype(np.int8)
 

@@ -7,8 +7,8 @@ ROS 2, TensorRT and Isaac Sim.
 > simulation with ground-truth obstacles. The camera pipeline runs on TensorRT with
 > a hand-made stand-in for the BEV model and tracks moving obstacles. Nav2 drives to
 > goals in the same 2D simulation, planning on a simulated LiDAR, or in an Isaac Sim
-> warehouse. There is no trained model yet, and nothing has run on a Jetson or a real
-> robot.
+> warehouse. The code to record data and train the BEV model exists, but no model has
+> been trained on Isaac Sim images yet, and nothing has run on a Jetson or a real robot.
 
 ## Try it
 
@@ -63,6 +63,31 @@ docker compose --profile isaac down        # stops Isaac Sim, keeps its caches
 
 Tested on a DGX Spark with driver 595.112; NVIDIA validates 580.159.
 
+### Train the BEV model
+
+Try the whole path without a GPU, on drawn images of red discs:
+
+```bash
+docker compose run --rm --build training-tests
+```
+
+On a DGX Spark, record random scenes in Isaac Sim, then train. Validation data must come
+from another building, because neighbouring poses in the same one look alike.
+
+```bash
+export ACCEPT_EULA=Y
+docker compose --profile isaac run --rm --build isaac-record --samples 10000 /data/train
+docker compose --profile isaac down
+export ISAAC_ENVIRONMENT=/Isaac/Environments/Simple_Warehouse/warehouse.usd ISAAC_ORIGIN="0 0 0"
+docker compose --profile isaac run --rm isaac-record --samples 1000 /data/val
+docker compose --profile isaac down
+docker compose --profile train run --rm --build train \
+  python train.py --train /data/train --val /data/val
+```
+
+This writes `models/bev.onnx`. **These GPU steps have not been run yet.** The origin must
+be on free floor; the recorder stops if it is not. Images take about 1.2 MB per sample.
+
 ## What is here
 
 | Path | Purpose |
@@ -73,6 +98,7 @@ Tested on a DGX Spark with driver 595.112; NVIDIA validates 580.159.
 | `ros2_ws/src/robot_navigation` | Nav2 configuration and launch file |
 | `ros2_ws/src/scenario_runner` | Closed-loop scenarios: obstacles, people, sensor faults, Nav2 goals |
 | `isaac/` | Isaac Sim as a sensor: robot and obstacle poses in; scan, images and true BEV grid out |
+| `training/` | BEV model in PyTorch: training, ONNX export, evaluation |
 | `docs/` | [Architecture](docs/architecture.md), [use cases](docs/use-cases.md), [decisions](docs/adr) |
 
 ## Roadmap
@@ -83,6 +109,7 @@ Tested on a DGX Spark with driver 595.112; NVIDIA validates 580.159.
 - [x] Nav2 with simulated LiDAR in the 2D world
 - [x] Isaac Sim warehouse (sensors only; the robot has no physics)
 - [x] Ground-truth BEV from the simulator
+- [x] Recorder and training code for the BEV model
 - [ ] BEV occupancy model trained on ±10 m indoor data
 - [ ] Stop-event recording and replay (MCAP)
 - [ ] Latency and thermal benchmarks on Jetson Orin

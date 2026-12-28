@@ -27,11 +27,11 @@ def _axes(yaw):
             np.array([-c * sp, -s * sp, -cp]))
 
 
-def project(name, x, y):
-    """Project floor points; return pixel u, v and whether the camera sees them."""
+def project(name, x, y, z=0.0):
+    """Project points at height `z`; return pixel u, v and whether they are in the image."""
     mx, my, yaw = MOUNTS[name]
     forward, right, down = _axes(yaw)
-    points = np.stack([x - mx, y - my, np.full_like(x, -MOUNT_HEIGHT)], axis=-1)
+    points = np.stack([x - mx, y - my, np.full_like(x, z - MOUNT_HEIGHT)], axis=-1)
     depth = points @ forward
     safe = np.where(depth > 1e-6, depth, 1.0)
     u = (WIDTH - 1) / 2 + FOCAL * (points @ right) / safe
