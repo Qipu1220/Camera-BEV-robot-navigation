@@ -72,7 +72,7 @@ Tested on a DGX Spark with driver 595.112; NVIDIA validates 580.159.
 | `ros2_ws/src/bev_perception` | C++ TensorRT node: four camera images to tracked obstacles |
 | `ros2_ws/src/robot_navigation` | Nav2 configuration and launch file |
 | `ros2_ws/src/scenario_runner` | Closed-loop scenarios: obstacles, people, sensor faults, Nav2 goals |
-| `isaac/` | Isaac Sim as a sensor: robot and obstacle poses in, scan and images out |
+| `isaac/` | Isaac Sim as a sensor: robot and obstacle poses in; scan, images and true BEV grid out |
 | `docs/` | [Architecture](docs/architecture.md), [use cases](docs/use-cases.md), [decisions](docs/adr) |
 
 ## Roadmap
@@ -82,7 +82,7 @@ Tested on a DGX Spark with driver 595.112; NVIDIA validates 580.159.
 - [x] Obstacle tracking (velocity)
 - [x] Nav2 with simulated LiDAR in the 2D world
 - [x] Isaac Sim warehouse (sensors only; the robot has no physics)
-- [ ] Ground-truth BEV from the simulator
+- [x] Ground-truth BEV from the simulator
 - [ ] BEV occupancy model trained on ±10 m indoor data
 - [ ] Stop-event recording and replay (MCAP)
 - [ ] Latency and thermal benchmarks on Jetson Orin

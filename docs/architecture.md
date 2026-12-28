@@ -34,6 +34,7 @@ data source changes.
 | `scan` | `sensor_msgs/LaserScan` | Beams that hit nothing read infinity; Nav2 plans on this |
 | `cmd_vel_nav` | `geometry_msgs/TwistStamped` | Planner request; Nav2 needs `enable_stamped_cmd_vel: true` |
 | `sim/scene` | `visualization_msgs/MarkerArray` | Simulation only: robot and obstacle poses for Isaac Sim |
+| `sim/bev` | `nav_msgs/OccupancyGrid` | Simulation only: true grid in `base_link`; 0 free, 100 occupied, -1 not seen |
 | `/tf` | `odom` → `base_link` → `lidar` | Same pose as `odom` |
 | `cmd_vel` | `geometry_msgs/TwistStamped` | Only the supervisor publishes this |
 | `safety/status` | `robot_interfaces/SafetyStatus` | Action, reason, time to collision |
@@ -75,8 +76,16 @@ robot and the obstacles and judges the result, so the scenarios are those of `--
   steps behind, about 0.17 s from pose to image on a DGX Spark; `RENDER_DELAY` accounts
   for this and must be measured again after an Isaac Sim update.
 - The LiDAR casts rays against collision shapes. It has no noise or reflectivity.
+  Visible meshes of the building without a collision shape get one at the start.
 - The cameras have the geometry of `cameras.py`. Nothing reads the images yet, because
   the stand-in model only knows red discs; the scenarios check that they arrive.
+- `sim/bev` is what a perfect model would return for the images with the same stamp.
+  Obstacles come from their known poses, the building from its collision shapes between
+  0.05 m and 1.5 m, rasterised once at the start. Cells that no camera sees are unknown,
+  never free. Every obstacle hides all that is behind it, so cells that are seen over a
+  low pallet are unknown too. `bev.py` computes it.
+- The scenarios fail if the scan contradicts more than 5% of what the grid shows. This
+  catches wrong axes or poses, but only at the height of the LiDAR.
 - The supervisor still gets ground truth, which does not include the building. The scan
   is checked against the margin as well, so contact with a rack fails a scenario.
 
