@@ -37,7 +37,7 @@ public:
 
   /// `objects` were seen at `stamp` (seconds) from `pose`. Returns all of
   /// them, plus confirmed tracks that were lost less than `coast_time` ago.
-  /// Without a pose every velocity is zero and all tracks are dropped.
+  /// Without a pose every velocity is zero, but tracks survive a short gap.
   std::vector<MovingCircle> update(
     const std::vector<Object> & objects, const std::optional<Pose> & pose, double stamp);
 
@@ -47,13 +47,14 @@ private:
     std::uint32_t id;
     double x, y, vx, vy;
     double pp, pv, vv;  // covariance of position and velocity, equal for x and y
-    double radius, confidence;
-    int hits;
+    double radius, growth;  // filtered like the position; growth in m/s
+    std::vector<Circle> circles;  // relative to (x, y), axes of the odometry frame
+    int hits, misses;
     double last_seen;
   };
 
   void predict(double dt);
-  void correct(Track & track, double x, double y) const;
+  void correct(Track & track, double x, double y, double radius) const;
 
   TrackerConfig config_;
   std::vector<Track> tracks_;

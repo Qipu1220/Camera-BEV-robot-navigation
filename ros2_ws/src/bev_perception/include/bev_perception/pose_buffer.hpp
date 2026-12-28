@@ -14,7 +14,7 @@ public:
   /// `linear` and `angular` are the measured velocity. Ignores non-finite and
   /// out-of-order samples; starts over if the clock jumps back.
   void add(double stamp, const Pose & pose, double linear, double angular);
-  /// Interpolates, or extrapolates up to 0.1 s past the newest sample.
+  /// Interpolates, or extrapolates up to 0.2 s past the newest sample.
   std::optional<Pose> at(double stamp) const;
 
 private:

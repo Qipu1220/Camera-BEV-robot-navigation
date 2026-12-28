@@ -12,7 +12,7 @@ MAX_ACCEL = 1.0
 
 @dataclass
 class Actor:
-    """A circle that moves at constant velocity from `start_time` on."""
+    """A circle that moves at constant velocity from `start_time` to `stop_time`."""
 
     x: float
     y: float
@@ -21,11 +21,12 @@ class Actor:
     radius: float = 0.3
     class_id: int = 0
     start_time: float = 0.0
+    stop_time: float = math.inf
     visible_from: float = 0.0  # hidden from perception before this time
 
     def state(self, t):
-        moving = t >= self.start_time
-        dt = max(0.0, t - self.start_time)
+        moving = self.start_time <= t < self.stop_time
+        dt = max(0.0, min(t, self.stop_time) - self.start_time)
         velocity = (self.vx, self.vy) if moving else (0.0, 0.0)
         return self.x + self.vx * dt, self.y + self.vy * dt, *velocity
 
@@ -54,6 +55,10 @@ SCENARIOS = [
     Scenario("person_emerging", (1.0, 0.0), "OBSTACLE", False,
              [Actor(3.5, 2.0, vy=-1.6, class_id=1, start_time=2.0, visible_from=2.2)],
              duration=8.0),
+    # Enters the aisle just ahead, walks on almost as fast as the robot, then stops.
+    Scenario("person_ahead_stops", (1.0, 0.0), "OBSTACLE", True,
+             [Actor(2.75, 0.0, vx=0.95, class_id=1, start_time=2.0, stop_time=3.5,
+                    visible_from=2.0)], duration=12.0),
     Scenario("front_camera_lost", (1.0, 0.0), "BLIND_DIRECTION", True,
              camera_lost={"front": 2.0}),
     Scenario("rear_camera_lost", (1.0, 0.0), "SECTOR_BLIND", False,

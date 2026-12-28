@@ -8,7 +8,7 @@ namespace bev_perception
 namespace
 {
 constexpr double kKeep = 1.0;         // s
-constexpr double kExtrapolate = 0.1;  // s
+constexpr double kExtrapolate = 0.2;  // s, max_odometry_age of the supervisor
 constexpr double kTwoPi = 6.283185307179586;
 }  // namespace
 

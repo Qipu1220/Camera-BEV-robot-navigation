@@ -141,6 +141,63 @@ TEST(Tracker, RejectsBadParameters)
   EXPECT_THROW(Tracker{config}, std::invalid_argument);
 }
 
+TEST(Tracker, LostRackCoastsAsTilesNotAsOneDisc)
+{
+  Tracker tracker{TrackerConfig{}};
+  Object rack{0.0, 1.2, 1.9, false, {}};
+  for (int i = -3; i <= 3; ++i) {rack.circles.push_back({i * 0.5, 1.2, 0.3, 1.0});}
+  for (int i = 0; i < 5; ++i) {tracker.update({rack}, kOrigin, i * kDt);}
+  const auto lost = tracker.update({}, kOrigin, 0.5);
+  EXPECT_EQ(lost.size(), rack.circles.size());
+  for (const auto & m : lost) {EXPECT_NEAR(m.circle.radius, 0.3, 1e-9);}
+  // Too large to track from now on: reported once, not also as a lost track.
+  rack.radius = 2.1;
+  EXPECT_EQ(tracker.update({rack}, kOrigin, 0.6).size(), rack.circles.size());
+}
+
+TEST(Tracker, AChangingShapeIsNotMotion)
+{
+  Tracker growing{TrackerConfig{}}, merging{TrackerConfig{}};
+  for (int i = 0; i < 20; ++i) {
+    // The far end comes into view at 1 m/s, so the centre moves at 0.5 m/s.
+    const double half = 0.5 + 0.05 * i;
+    for (const auto & m :
+      growing.update({seen_from(kOrigin, 2.0 + half, 0.0, half)}, kOrigin, i * kDt))
+    {
+      EXPECT_EQ(m.vx, 0.0) << "growing, frame " << i;
+    }
+    // Someone steps against the far side of a pallet.
+    const auto pallet = i < 5 ?
+      seen_from(kOrigin, 3.0, 0.0, 0.6) : seen_from(kOrigin, 3.3, 0.0, 0.9);
+    for (const auto & m : merging.update({pallet}, kOrigin, i * kDt)) {
+      EXPECT_EQ(m.vx, 0.0) << "merging, frame " << i;
+    }
+  }
+}
+
+TEST(Tracker, SurvivesAShortOdometryGap)
+{
+  Tracker tracker{TrackerConfig{}};
+  const auto person = [](int i) {return seen_from(kOrigin, 3.0, 2.0 - i * kDt);};
+  for (int i = 0; i < 10; ++i) {tracker.update({person(i)}, kOrigin, i * kDt);}
+  tracker.update({person(10)}, std::nullopt, 1.0);
+  EXPECT_NEAR(tracker.update({person(11)}, kOrigin, 1.1)[0].vy, -1.0, 0.1);
+}
+
+TEST(Tracker, FindsTheVelocityOfAFlickeringObject)
+{
+  Tracker tracker{TrackerConfig{}};
+  double vy = 0.0;
+  for (int i = 0; i < 12; ++i) {
+    std::vector<Object> seen;
+    if (i % 3 != 2) {seen.push_back(seen_from(kOrigin, 3.0, 2.0 - i * kDt));}
+    const auto out = tracker.update(seen, kOrigin, i * kDt);
+    if (i == 2) {EXPECT_TRUE(out.empty());}  // not confirmed, so not kept in the output
+    if (!out.empty()) {vy = out[0].vy;}
+  }
+  EXPECT_NEAR(vy, -1.0, 0.2);
+}
+
 TEST(PoseBuffer, InterpolatesAcrossTheYawWrap)
 {
   PoseBuffer buffer;
@@ -162,5 +219,6 @@ TEST(PoseBuffer, ExtrapolatesOnlyBriefly)
   buffer.add(1.0, {NAN, 0.0, 0.0}, 1.0, 0.0);
   ASSERT_TRUE(buffer.at(1.05));
   EXPECT_NEAR(buffer.at(1.05)->x, 0.05, 1e-9);
-  EXPECT_FALSE(buffer.at(1.2));
+  EXPECT_TRUE(buffer.at(1.15));
+  EXPECT_FALSE(buffer.at(1.25));
 }

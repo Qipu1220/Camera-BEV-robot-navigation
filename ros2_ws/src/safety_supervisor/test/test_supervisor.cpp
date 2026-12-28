@@ -95,6 +95,16 @@ TEST(Supervisor, ReactsToPersonWalkingIntoPath)
   EXPECT_EQ(decide(in).action, Action::Stop);
 }
 
+TEST(Supervisor, KeepsStoppingDistanceToSomeoneWalkingAhead)
+{
+  auto in = driving(1.0);
+  // Gap of 0.5 m, same speed: only a problem if the person stops.
+  in.perception.value->obstacles = {{1.2, 0.0, 1.0, 0.0, 0.3}};
+  EXPECT_EQ(decide(in).reason, "OBSTACLE");
+  in.perception.value->obstacles = {{6.0, 0.0, 1.0, 0.0, 0.3}};
+  EXPECT_EQ(decide(in).reason, "CLEAR");
+}
+
 TEST(Supervisor, OldPerceptionShortensTimeToCollision)
 {
   Perception p;
