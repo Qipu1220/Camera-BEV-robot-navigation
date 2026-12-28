@@ -10,16 +10,13 @@ from pathlib import Path
 
 import numpy as np
 
+from scenario_runner.bev import CELLS, cell_centres
 from scenario_runner.cameras import HEIGHT, MOUNTS, WIDTH, project
-
-CELLS = 200
-RESOLUTION = 0.1
 
 
 def floor_grid():
     """Return the sampling grid and the visibility of every cell, per camera."""
-    centres = (np.arange(CELLS) + 0.5 - CELLS / 2) * RESOLUTION
-    x, y = np.meshgrid(centres, centres, indexing="ij")
+    x, y = cell_centres()
     grids, masks = [], []
     for name in MOUNTS:
         u, v, seen = project(name, x, y)
