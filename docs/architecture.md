@@ -4,14 +4,15 @@ Solid boxes exist today. Dashed boxes are planned.
 
 ```mermaid
 flowchart LR
-  cam[Cameras]:::planned --> bev[bev_perception<br/>C++ / TensorRT, stand-in model, tracker]
+  cam[Cameras]:::planned --> bev[bev_perception<br/>C++ / TensorRT, tracker]
   run -- synthetic camera images --> bev
   run -- odom --> bev
   bev -- perception/obstacles --> sup[safety_supervisor]
   bev --> costmap[Nav2 costmap plugin]:::planned
   costmap --> nav[Nav2]
   run -- scan, odom, tf --> nav
-  run -- sim/scene --> isaac[Isaac Sim warehouse<br/>replaces the 2D scan]
+  run -- sim/scene --> isaac[Isaac Sim warehouse<br/>replaces the 2D scan and the images]
+  isaac -- camera images --> bev
   isaac -- scan --> nav
   nav -- cmd_vel_nav --> sup
   run[scenario_runner<br/>2D world, ground truth] -- perception/obstacles --> sup
@@ -46,15 +47,17 @@ data source changes.
 `bev_node` runs one ONNX model with TensorRT. The model contract is in
 `bev_perception/engine.hpp`: four `uint8` RGB images in, one occupancy grid out.
 
-- The four images of one moment are processed together. If a camera is missing for
-  50 ms, the rest are processed and that sector is reported as not visible.
-- Every occupied cell is covered by a circle, one per 0.5 m tile.
+- The four images of one moment are processed together. If a camera is
+  missing 30 ms after the first image arrived, the rest are processed and that sector is
+  reported as not visible.
+- Every occupied cell is covered by a circle, one per 0.2 m tile. With larger tiles the
+  circles bulge so far out of a shelf that the supervisor stops where Nav2 sees room.
 - Touching cells form one object. A Kalman filter per object estimates its velocity
   in the odometry frame, so the motion of the robot cancels out. A velocity is
   reported from the third detection on; a lost object is kept for 0.5 s.
 - Objects over 2 m in radius or cut by the grid border count as static, because
   their visible centre moves with the view. Without odometry everything does.
-- `camera_pipeline.launch.py` takes the ONNX file as `model`; the default is the stand-in.
+- `perception.launch.py` takes the ONNX file as `model`; the default is the stand-in.
 - `make_proxy_model` writes the stand-in model. It is not trained: it projects the
   floor and looks for the red discs that `scenario_runner --camera` draws.
 
@@ -96,8 +99,16 @@ robot and the obstacles and judges the result, so the scenarios are those of `--
   for this and must be measured again after an Isaac Sim update.
 - The LiDAR casts rays against collision shapes. It has no noise or reflectivity.
   Visible meshes of the building without a collision shape get one at the start.
-- The cameras have the geometry of `cameras.py`. Nothing reads the images yet, because
-  the stand-in model only knows red discs; the scenarios check that they arrive.
+- The cameras have the geometry of `cameras.py`. Without `--camera` nothing reads the
+  images; the scenarios only check that they arrive.
+- With `--isaac --camera`, `bev_node` runs a trained model on the images, and its obstacles
+  replace the ground truth of the supervisor. Nav2 still plans on the LiDAR. The result is
+  judged on true positions, and `sensors.obstacles` compares what was perceived with
+  `sim/bev`.
+- A lost camera is a camera that Isaac Sim is told not to publish.
+- `run_scenarios.sh` starts the processes that read images one after the other. Fast DDS can
+  otherwise break the shared memory of a process that starts at the same time as others;
+  it then falls back to UDP and loses images (`Failed to create segment` in the log).
 - `sim/bev` is what a perfect model would return for the images with the same stamp.
   Obstacles come from their known poses, the building from its collision shapes between
   0.05 m and 1.5 m, rasterised once at the start. Cells that no camera sees are unknown,
@@ -105,12 +116,13 @@ robot and the obstacles and judges the result, so the scenarios are those of `--
   low pallet are unknown too. `bev.py` computes it.
 - The scenarios fail if the scan contradicts more than 5% of what the grid shows. This
   catches wrong axes or poses, but only at the height of the LiDAR.
-- The supervisor still gets ground truth, which does not include the building. The scan
-  is checked against the margin as well, so contact with a rack fails a scenario.
+- Without `--camera` the supervisor gets ground truth, which does not include the
+  building. The scan is checked against the margin as well, so contact with a rack fails a
+  scenario.
 
 ## Supervisor rules
 
-Evaluated in order at 20 Hz. The first STOP wins.
+Evaluated in order at 50 Hz. The first STOP wins.
 
 1. A missing, stale, future-stamped or non-finite input stops the robot.
 2. Moving into a sector without camera coverage stops the robot. Rotating
@@ -150,7 +162,9 @@ them to an MCAP bag when the supervisor turns motion into a stop.
 - Nav2 sees only the LiDAR plane. At an object below it, such as an empty pallet,
   the supervisor stops the robot and the goal is not reached (`nav_low_pallet`). The
   planned costmap plugin is meant to close this gap.
-- The tracker has only been tested on simulated discs. For the first 0.2 s, and while
+- With a trained model in Isaac Sim, the robot came as close as 0.32 m to someone who
+  stepped out in front of it at 1 m/s; 0.30 m is required. Slower perception would not do.
+- The tracker has only been tested in simulation. For its first two images, and while
   someone touches a shelf or another large object in the grid, a moving person
   counts as static. Two people who touch are one object.
 - While the visible part of an object grows or shrinks quickly, it counts as static.

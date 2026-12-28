@@ -28,6 +28,9 @@ LOW_HEIGHT = 0.15  # below the LiDAR plane at 0.2 m
 SENSOR_YIELD = 0.9  # share of the requested scans and images that must arrive
 SCAN_SLACK = 0.05  # range error allowed when checking the margin with the scan, m
 BEV_AGREEMENT = 0.95  # share of the scan returns in known cells that the grid confirms
+CAMERA_EVERY = 2  # ticks: 25 Hz, because the tracker needs three images for a velocity
+# Isaac Sim skips scenes when it cannot keep up with that (about 22 Hz on a DGX Spark).
+MIN_CAMERA_RATE = 15.0  # Hz
 GOAL_TOLERANCE = 0.35  # Nav2 stops within 0.25 m, then the robot brakes
 
 
@@ -64,9 +67,12 @@ NAV_SCENARIOS = [
 ]
 
 
-def scene_message(world, stamp):
-    """Describe the scene to Isaac Sim; the first marker is the robot, the others are actors."""
-    robot = Marker(ns="robot", type=Marker.CUBE)
+def scene_message(world, stamp, lost=()):
+    """Describe the scene to Isaac Sim; the first marker is the robot, the others are actors.
+
+    `lost` names the cameras that must not send an image of this scene.
+    """
+    robot = Marker(ns="robot", type=Marker.CUBE, text=" ".join(lost))
     robot.pose.position.x, robot.pose.position.y = world.x, world.y
     robot.pose.orientation.z = math.sin(world.yaw / 2)
     robot.pose.orientation.w = math.cos(world.yaw / 2)
@@ -125,10 +131,10 @@ class NavRunner(Runner):
         tf.transform.rotation.w = math.cos(world.yaw / 2)
         self.tf.sendTransform(tf)
         if with_perception:
-            self._publish_scan(world, stamp)
+            self._publish_scan(world, scenario, stamp)
         return stamp
 
-    def _publish_scan(self, world, stamp):
+    def _publish_scan(self, world, scenario, stamp):
         discs = [(x, y, actor.radius) for actor, x, y, _, _ in world.obstacles()
                  if actor.lidar_visible and world.t >= actor.visible_from]
         msg = LaserScan(
@@ -140,7 +146,7 @@ class NavRunner(Runner):
         msg.ranges = array.array("f", lidar.scan(discs))
         self.scan_pub.publish(msg)
 
-    def _sensor_checks(self):
+    def _sensor_checks(self, scenario):
         """Checks on the sensor source; the 2D LiDAR above needs none."""
         return {}
 
@@ -184,6 +190,7 @@ class NavRunner(Runner):
         world = World(scenario.actors)
         clearance = self._drive(world, scenario, None, until=result.done)
         travel_time = world.t
+        reasons, perception = list(self.reasons), self._perception_result()
         succeeded = result.done() and result.result().status == GoalStatus.STATUS_SUCCEEDED
         if not result.done():
             handle.cancel_goal_async()
@@ -194,8 +201,8 @@ class NavRunner(Runner):
         arrived = succeeded and distance <= GOAL_TOLERANCE
         checks = {
             "margin_kept": clearance >= MARGIN,
-            **self._sensor_checks(),
-            "expected_reason": scenario.expected_reason in self.reasons,
+            **self._sensor_checks(scenario),
+            "expected_reason": scenario.expected_reason in reasons,
             "moved": math.hypot(world.x, world.y) > 0.5,
             "arrival": arrived == scenario.expect_arrival,
         }
@@ -206,7 +213,8 @@ class NavRunner(Runner):
             "min_clearance_m": None if math.isinf(clearance) else round(clearance, 2),
             "goal_distance_m": round(distance, 2),
             "time_s": round(travel_time, 1),
-            "reasons": list(self.reasons),
+            "reasons": reasons,
+            **perception,
         }
 
 
@@ -215,10 +223,15 @@ class IsaacRunner(NavRunner):
 
     This node still owns the robot and the actors. It sends their poses to
     `isaac/sensor_server.py`, which answers with sensor data that carries their stamp.
+    With `camera`, bev_perception turns the images into the obstacles of the supervisor.
     """
+
+    draws_images = False
 
     def __init__(self, camera=False):
         super().__init__(camera)
+        if camera:
+            self.perception_every = CAMERA_EVERY
         self._reset_sensors()
         self.scene_pub = self.create_publisher(MarkerArray, "sim/scene", 1)
         self.create_subscription(LaserScan, "scan", self._on_scan, qos_profile_sensor_data)
@@ -236,6 +249,8 @@ class IsaacRunner(NavRunner):
         self.bev_count = 0
         self.bev_votes = Counter()  # scan returns that the grids confirm or contradict
         self.unpaired = {}  # stamp -> scan or grid that waits for the other
+        self.grids = {}  # stamp -> true grid that waits for the obstacles seen in the images
+        self.perceived = []  # (true grid, circles), compared after the drive
 
     def _on_scan(self, msg):
         self.scan_count += 1
@@ -246,6 +261,21 @@ class IsaacRunner(NavRunner):
     def _on_bev(self, msg):
         self.bev_count += 1
         self._pair(msg)
+        if self.camera:
+            self.grids[msg.header.stamp.sec, msg.header.stamp.nanosec] = msg
+            if len(self.grids) > 10:  # its images were dropped
+                self.grids.pop(next(iter(self.grids)))
+
+    def _on_obstacles(self, msg):
+        super()._on_obstacles(msg)
+        truth = self.grids.pop((msg.header.stamp.sec, msg.header.stamp.nanosec), None)
+        if truth is not None and all(getattr(msg, f"{s}_visible") for s in SECTORS):
+            self.perceived.append((truth, msg.obstacles))
+
+    @staticmethod
+    def _cells(msg):
+        """The message runs along x first, the grid along y."""
+        return np.array(msg.data, dtype=np.int8).reshape(bev.CELLS, bev.CELLS).T
 
     def _pair(self, msg):
         """Compare the scan and the grid of the same scene, whichever comes last."""
@@ -257,7 +287,7 @@ class IsaacRunner(NavRunner):
                 self.unpaired.pop(next(iter(self.unpaired)))
             return
         scan, grid = (msg, other) if isinstance(msg, LaserScan) else (other, msg)
-        cells = np.array(grid.data, dtype=np.int8).reshape(bev.CELLS, bev.CELLS).T
+        cells = self._cells(grid)
         ranges = np.array(scan.ranges)
         hit = np.isfinite(ranges)
         confirmed, contradicted = bev.compare_with_scan(
@@ -269,8 +299,9 @@ class IsaacRunner(NavRunner):
     def _on_image(self, sector):
         self.image_counts[sector] += 1
 
-    def _publish_scan(self, world, stamp):
-        self.scene_pub.publish(scene_message(world, stamp))
+    def _publish_scan(self, world, scenario, stamp):
+        lost = [s for s, since in scenario.camera_lost.items() if world.t >= since]
+        self.scene_pub.publish(scene_message(world, stamp, lost))
 
     def wait_for_nav2(self, timeout=60.0):
         deadline = time.monotonic() + timeout
@@ -286,29 +317,53 @@ class IsaacRunner(NavRunner):
         clearance = super()._drive(world, scenario, request, until)
         # Taken now, because the robot is parked at the start again after the drive.
         self.sensors = {
-            "expected": round(world.t / (DT * PERCEPTION_EVERY)),
+            "time_s": round(world.t, 1),
+            "expected": round(world.t / (DT * self.perception_every)),
             "scans": self.scan_count,
             "images": dict(self.image_counts),
             "bev_grids": self.bev_count,
             "bev_votes": dict(self.bev_votes),
             "min_scan_clearance_m": None if math.isinf(self.scan_clearance)
             else round(self.scan_clearance, 2)}
+        if self.camera:
+            self.sensors["obstacle_messages"] = len(self.latencies)
+            self.sensors["partial"] = self.partial
+            self.driven = self.perceived  # without what is seen after the drive
+            self.perceived = []
         return clearance
 
-    def _sensor_checks(self):
-        enough = SENSOR_YIELD * self.sensors["expected"]
+    def _sensor_checks(self, scenario):
+        # Every scene that Isaac Sim shows brings one scan, one grid and one image per camera.
+        shown = self.sensors["scans"]
+        enough = SENSOR_YIELD * (shown if self.camera else self.sensors["expected"])
         gap = self.sensors["min_scan_clearance_m"]
         votes = Counter(self.sensors["bev_votes"])  # missing keys read zero
         judged = votes["confirmed"] + votes["contradicted"]
-        return {
+        images = [n for s, n in self.sensors["images"].items() if s not in scenario.camera_lost]
+        checks = {
             "scan_margin_kept": gap is None or gap >= MARGIN - SCAN_SLACK,
-            "scans_received": self.sensors["scans"] >= enough,
-            "images_received": min(self.sensors["images"].values()) >= enough,
+            "scans_received": shown >= (
+                MIN_CAMERA_RATE * self.sensors["time_s"] if self.camera else enough),
+            "images_received": min(images) >= enough,
             "bev_received": self.sensors["bev_grids"] >= enough,
             # The scan comes from ray casts, the grid from overlap tests.
             "bev_matches_scan": votes["confirmed"] >= BEV_AGREEMENT * judged
             and (judged > 0 or votes["returns"] == 0),
         }
+        if self.camera:
+            checks["obstacles_received"] = self.sensors["obstacle_messages"] >= enough
+            if not scenario.camera_lost:  # one incomplete set stops a robot that turns
+                checks["frame_sets_complete"] = self.sensors["partial"] == 0
+        return checks
 
     def run(self, scenario):
-        return {**super().run(scenario), "sensors": self.sensors}
+        result = super().run(scenario)
+        if self.camera:
+            # Only now: comparing one grid can take longer than the time between two
+            # images, which would delay the commands of the supervisor during the drive.
+            seen = Counter()
+            for truth, obstacles in self.driven:
+                seen.update(bev.compare_with_circles(
+                    self._cells(truth), [(o.x, o.y, o.radius) for o in obstacles]))
+            self.sensors["obstacles"] = dict(seen)
+        return {**result, "sensors": self.sensors}

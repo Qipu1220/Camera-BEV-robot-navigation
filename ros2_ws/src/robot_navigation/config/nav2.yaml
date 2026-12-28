@@ -36,6 +36,10 @@ controller_server:
       lookahead_time: 1.0
       rotate_to_heading_angular_vel: 0.8   # below the supervisor's max_angular
       max_angular_accel: 2.0
+      # Slow down before the supervisor has to: it keeps the robot stopped for as long as
+      # full speed towards a shelf is requested, in a tight turn or at a goal near one.
+      regulated_linear_scaling_min_radius: 2.0
+      approach_velocity_scaling_dist: 1.5
       use_collision_detection: true
       max_allowed_time_to_collision_up_to_carrot: 1.0
 

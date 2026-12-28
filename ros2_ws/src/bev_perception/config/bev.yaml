@@ -4,9 +4,12 @@ bev_perception:
     fp16: true
     grid_resolution: 0.1   # metres per cell; must match the model
     threshold: 0.5
-    tile_cells: 5
+    # Side of the square that one circle covers. Circles bulge out of a flat face, by
+    # 0.07 m with 2 cells and 0.22 m with 5. Nav2 plans on the LiDAR and does not know
+    # that, so the supervisor would stop it next to shelves.
+    tile_cells: 2
     sync_tolerance: 0.02   # images further apart are not one frame set
-    partial_timeout: 0.05  # wait this long for a late camera
+    partial_timeout: 0.03  # wait this long for the other cameras after the first image
     # Starting values for simulation. Measure the noise with the real model.
     tracker:
       measurement_noise: 0.1   # of an object centre, m

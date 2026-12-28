@@ -7,8 +7,8 @@ ROS 2, TensorRT and Isaac Sim.
 > simulation with ground-truth obstacles. The camera pipeline runs on TensorRT with
 > a hand-made stand-in for the BEV model and tracks moving obstacles. Nav2 drives to
 > goals in the same 2D simulation, planning on a simulated LiDAR, or in an Isaac Sim
-> warehouse. A BEV model has been trained on Isaac Sim images, but it does not drive the
-> robot there yet, and nothing has seen a real camera, a Jetson or a real robot.
+> warehouse. There, a BEV model trained on Isaac Sim images can feed the supervisor instead
+> of ground truth. Nothing has seen a real camera, a Jetson or a real robot.
 
 ## Try it
 
@@ -80,6 +80,21 @@ docker compose --profile isaac down        # stops Isaac Sim, keeps its caches
 
 Tested on a DGX Spark with driver 595.112; NVIDIA validates 580.159.
 
+With a trained model in `models/bev.onnx` (see [below](#train-the-bev-model)), the same
+scenarios can run without ground truth for the supervisor. Its obstacles then come from
+the camera images:
+
+```bash
+docker compose --profile isaac run --rm --build isaac-bev-scenarios
+docker compose --profile isaac down
+```
+
+On a DGX Spark all six scenarios passed, twice in the building the model was trained in and
+twice in the one it was not. A person who steps out from behind a shelf was the closest
+call: in ten runs per building the robot kept 0.32 to 0.46 m, where 0.30 m is required and
+ground truth gives 0.60 m. The difference is mostly the 0.14 to 0.17 s from an image to its
+obstacles, of which rendering is the largest part.
+
 ### Train the BEV model
 
 Try the whole path without a GPU, on drawn images of red discs:
@@ -144,6 +159,8 @@ does not show: it is seen, but placed one or two cells too far away.
 - [x] Recorder and training code for the BEV model
 - [x] BEV occupancy model trained on ±10 m indoor data (simulated)
 - [x] Stop-event recording and replay (MCAP)
+- [x] Trained BEV model in the loop in Isaac Sim (supervisor only; Nav2 plans on LiDAR)
+- [ ] Nav2 costmap plugin for the BEV grid
 - [ ] Latency and thermal benchmarks on Jetson Orin
 
 ## Limits

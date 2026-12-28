@@ -27,17 +27,22 @@ IDLE = Scenario("idle", (0.0, 0.0), "CLEAR", True)
 
 
 class Runner(Node):
+    draws_images = True  # with `camera`; False when a simulator publishes them
+    perception_every = PERCEPTION_EVERY  # ticks
+
     def __init__(self, camera=False):
         super().__init__("scenario_runner")
-        self.renderer = Renderer() if camera else None
+        self.camera = camera  # obstacles come from bev_perception, not from the world
+        self.renderer = Renderer() if camera and self.draws_images else None
         self.latencies = []  # capture to obstacles, seconds
         self.partial = 0  # frame sets with a missing camera
         self.nav_pub = self.create_publisher(TwistStamped, "cmd_vel_nav", 1)
         self.odom_pub = self.create_publisher(Odometry, "odom", qos_profile_sensor_data)
-        if camera:
+        if self.renderer:
             self.image_pubs = {
                 s: self.create_publisher(Image, f"camera/{s}/image", qos_profile_sensor_data)
                 for s in SECTORS}
+        if camera:
             self.create_subscription(TrackedObstacleArray, "perception/obstacles",
                                      self._on_obstacles, qos_profile_sensor_data)
         else:
@@ -92,21 +97,23 @@ class Runner(Node):
         if with_perception:
             if self.renderer:
                 self._publish_images(world, scenario, stamp)
-            else:
+            elif not self.camera:
                 self._publish_ground_truth(world, scenario, stamp)
         return stamp
 
     def _publish_images(self, world, scenario, stamp):
         discs = [(x, y, actor.radius) for actor, x, y, _, _ in world.obstacles()
                  if world.t >= actor.visible_from]
-        for sector, publisher in self.image_pubs.items():
-            if world.t >= scenario.camera_lost.get(sector, math.inf):
-                continue
+        # Drawn first and sent together: bev_perception does not wait long for a late camera.
+        images = {sector: self.renderer.render(sector, discs).tobytes()
+                  for sector in self.image_pubs
+                  if world.t < scenario.camera_lost.get(sector, math.inf)}
+        for sector, pixels in images.items():
             msg = Image(height=HEIGHT, width=WIDTH, encoding="rgb8", step=WIDTH * 3)
             msg.header.stamp = stamp
             msg.header.frame_id = f"camera_{sector}"
-            msg.data = array.array("B", self.renderer.render(sector, discs).tobytes())
-            publisher.publish(msg)
+            msg.data = array.array("B", pixels)
+            self.image_pubs[sector].publish(msg)
 
     def _publish_ground_truth(self, world, scenario, stamp):
         msg = TrackedObstacleArray()
@@ -141,7 +148,7 @@ class Runner(Node):
         """Publish a robot that stands at the origin of an empty world."""
         parked = World([])
         for i in range(ticks):
-            self._publish(parked, IDLE, (0.0, 0.0), i % PERCEPTION_EVERY == 0)
+            self._publish(parked, IDLE, (0.0, 0.0), i % self.perception_every == 0)
             self._spin_until(time.monotonic() + DT)
 
     def _drive(self, world, scenario, request, until=lambda: False):
@@ -154,13 +161,24 @@ class Runner(Node):
         for i in range(round(scenario.duration / DT)):
             if until():
                 break
-            perceive = i % PERCEPTION_EVERY == 0 and world.t < scenario.perception_frozen_at
+            perceive = i % self.perception_every == 0 and world.t < scenario.perception_frozen_at
             self._publish(world, scenario, request, perceive)
             next_tick += DT
             self._spin_until(next_tick)
             world.step(*self.command, DT)
             clearance = min(clearance, world.clearance())
         return clearance
+
+    def _perception_result(self):
+        """Describe what bev_perception sent during the last drive."""
+        if not self.latencies:
+            return {}
+        ordered = sorted(self.latencies)
+        return {
+            "perception_ms": {
+                "median": round(1000 * ordered[len(ordered) // 2], 1),
+                "max": round(1000 * ordered[-1], 1)},
+            "frame_sets": {"received": len(ordered), "partial": self.partial}}
 
     def run(self, scenario):
         # Feed a parked robot first, so state from the last scenario is cleared.
@@ -177,29 +195,24 @@ class Runner(Node):
         }
         if self.renderer and not scenario.camera_lost:
             checks["no_images_dropped"] = self.partial == 0
-        result = {
+        return {
             "scenario": scenario.name,
             "passed": all(checks.values()),
             "checks": checks,
             "min_clearance_m": None if math.isinf(clearance) else round(clearance, 2),
             "distance_m": round(world.x, 2),
             "reasons": list(self.reasons),
+            **self._perception_result(),
         }
-        if self.latencies:
-            ordered = sorted(self.latencies)
-            result["perception_ms"] = {
-                "median": round(1000 * ordered[len(ordered) // 2], 1),
-                "max": round(1000 * ordered[-1], 1)}
-            result["frame_sets"] = {"received": len(ordered), "partial": self.partial}
-        return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scenario", nargs="*", help="names to run; default: all")
+    parser.add_argument("--camera", action="store_true",
+                        help="take obstacles from bev_perception instead of ground truth; "
+                             "draws its images unless Isaac Sim renders them")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--camera", action="store_true",
-                      help="render images for bev_perception instead of ground truth")
     mode.add_argument("--nav", action="store_true",
                       help="let Nav2 drive to goals, using simulated LiDAR")
     mode.add_argument("--isaac", action="store_true",

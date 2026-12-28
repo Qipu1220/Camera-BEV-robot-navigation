@@ -287,8 +287,10 @@ def main():
         msg.data = array.array("b", warehouse.bev_grid().T.tobytes())
         bev_pub.publish(msg)
 
-    def publish_images(stamp):
+    def publish_images(stamp, lost):
         for name, pixels in warehouse.images().items():
+            if name in lost:
+                continue
             msg = Image(height=cameras.HEIGHT, width=cameras.WIDTH, encoding="rgb8",
                         step=cameras.WIDTH * 3)
             msg.header.stamp = stamp
@@ -296,23 +298,24 @@ def main():
             msg.data = array.array("B", np.ascontiguousarray(pixels).tobytes())
             image_pubs[name].publish(msg)
 
-    # Stamp of the scene set before each step; None when the step brought no new one.
+    # Stamp and lost cameras of the scene set before each step; None when the step
+    # brought no new one.
     # Rendering never pauses, so scenes in flight always come out.
     in_flight = collections.deque([None] * RENDER_DELAY)
     while app.is_running():
         rclpy.spin_once(node, timeout_sec=0.0)
-        stamp = None
+        scene = None
         if latest:
             markers = latest.pop().markers
-            stamp = markers[0].header.stamp
+            scene = markers[0].header.stamp, markers[0].text.split()
             warehouse.update(markers)
-        in_flight.append(stamp)
+        in_flight.append(scene)
         simulation.step(render=True)
-        if stamp:
-            publish_scan(stamp)
-            publish_bev(stamp)
+        if scene:
+            publish_scan(scene[0])
+            publish_bev(scene[0])
         if shown := in_flight.popleft():
-            publish_images(shown)
+            publish_images(*shown)
 
 
 if __name__ == "__main__":

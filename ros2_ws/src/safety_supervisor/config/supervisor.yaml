@@ -3,7 +3,7 @@
 safety_supervisor:
   ros__parameters:
     base_frame: base_link
-    rate_hz: 20.0
+    rate_hz: 50.0
     half_length: 0.40
     half_width: 0.30
     margin: 0.30
