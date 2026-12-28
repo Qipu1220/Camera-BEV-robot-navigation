@@ -82,7 +82,7 @@ Tested on a DGX Spark with driver 595.112; NVIDIA validates 580.159.
 - [x] Obstacle tracking (velocity)
 - [x] Nav2 with simulated LiDAR in the 2D world
 - [x] Isaac Sim warehouse (sensors only; the robot has no physics)
-- [x] Ground-truth BEV from the simulator (not yet run on Isaac Sim itself)
+- [x] Ground-truth BEV from the simulator
 - [ ] BEV occupancy model trained on ±10 m indoor data
 - [ ] Stop-event recording and replay (MCAP)
 - [ ] Latency and thermal benchmarks on Jetson Orin
