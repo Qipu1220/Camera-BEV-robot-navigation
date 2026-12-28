@@ -5,7 +5,8 @@ import pytest
 
 from scenario_runner import lidar
 from scenario_runner.bev import (FREE, HALF_SIZE, OCCUPIED, RESOLUTION, UNKNOWN, GroundTruth,
-                                 StaticLayer, cell_centres, compare_with_scan)
+                                 StaticLayer, cell_centres, compare_with_circles,
+                                 compare_with_scan)
 from scenario_runner.world import shelf
 
 X, Y = cell_centres()
@@ -135,3 +136,18 @@ def test_the_scan_confirms_a_correct_grid_and_contradicts_a_mirrored_one():
     for wrong in (grid[:, ::-1], grid.T, np.roll(grid, 5, axis=1)):
         confirmed, contradicted = compare_with_scan(wrong, *scan_points(discs))
         assert contradicted > 0.05 * (confirmed + contradicted)
+
+
+def test_perceived_circles_are_compared_with_the_true_grid():
+    grid = GroundTruth().grid([(3.0, 0.0, 0.3), (0.0, 3.0, 0.3)])
+    both = compare_with_circles(grid, [(3.0, 0.0, 0.3), (0.0, 3.0, 0.3)])
+    assert both["covered"] == both["occupied"] > 0
+    assert (both["circles"], both["false_circles"]) == (2, 0)
+
+    one = compare_with_circles(grid, [(3.0, 0.0, 0.3), (-3.0, 0.0, 0.2)])
+    assert 0 < one["covered"] < one["occupied"]
+    assert one["false_circles"] == 1  # there is only free floor behind the robot
+
+    # What is hidden, or far away, is not judged.
+    assert compare_with_circles(grid, [(4.5, 0.0, 0.2), (-8.0, 0.0, 0.2)]) == {
+        "occupied": both["occupied"], "covered": 0, "circles": 1, "false_circles": 0}

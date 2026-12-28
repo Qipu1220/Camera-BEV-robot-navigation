@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -108,6 +109,11 @@ private:
         get_logger(), *get_clock(), 1000, "%s camera: stamp in the future", kCameras[camera]);
       return;
     }
+    // The wait for the other cameras starts here, not at the capture: an image can
+    // take longer than partial_timeout to arrive.
+    if (!waiting_since_ && stamp(*image) > processed_) {
+      waiting_since_ = std::chrono::steady_clock::now();
+    }
     images_[camera] = std::move(image);
     process(false);
   }
@@ -132,10 +138,15 @@ private:
       if (visible[i]) {oldest = std::min(oldest, stamp(*images_[i]));}
     }
     const bool complete = std::all_of(visible.begin(), visible.end(), [](bool v) {return v;});
-    if (!complete && !(allow_partial && (now() - newest).seconds() >= partial_timeout_)) {
+    const auto waited = waiting_since_ ?
+      std::chrono::steady_clock::now() - *waiting_since_ : std::chrono::steady_clock::duration{};
+    if (!complete && !(allow_partial &&
+      std::chrono::duration<double>(waited).count() >= partial_timeout_))
+    {
       return;
     }
     processed_ = newest;
+    waiting_since_.reset();
 
     const std::size_t bytes = engine_.height() * engine_.width() * 3;
     for (std::size_t i = 0; i < kCameras.size(); ++i) {
@@ -185,6 +196,8 @@ private:
   Grid grid_;
   std::array<Image::ConstSharedPtr, kCameras.size()> images_;
   rclcpp::Time processed_{0, 0, RCL_ROS_TIME};
+  // Arrival of the first image that is newer than processed_.
+  std::optional<std::chrono::steady_clock::time_point> waiting_since_;
 
   rclcpp::Publisher<TrackedObstacleArray>::SharedPtr publisher_;
   std::array<rclcpp::Subscription<Image>::SharedPtr, kCameras.size()> subscriptions_;

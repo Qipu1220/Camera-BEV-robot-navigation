@@ -146,6 +146,30 @@ class GroundTruth:
                         UNKNOWN).astype(np.int8)
 
 
+def compare_with_circles(grid, circles, reach=5.0):
+    """Compare perceived obstacles, (x, y, radius) in base_link, with the true `grid`.
+
+    Within `reach` of the robot, counts the occupied cells, those of them that a circle
+    covers (one cell of error allowed), and the circles that touch known free floor only.
+    """
+    x, y = cell_centres()
+    near = np.hypot(x, y) <= reach
+    occupied = near & (grid == OCCUPIED)
+    covered = np.zeros_like(occupied)
+    judged = false_circles = 0
+    for cx, cy, radius in circles:
+        distance = math.hypot(cx, cy)
+        if distance > reach + radius + RESOLUTION:
+            continue  # touches no cell within reach
+        touched = np.hypot(x - cx, y - cy) <= radius + RESOLUTION
+        covered |= touched
+        if distance <= reach:
+            judged += 1
+            false_circles += bool((grid[touched] == FREE).all())
+    return {"occupied": int(occupied.sum()), "covered": int((occupied & covered).sum()),
+            "circles": judged, "false_circles": false_circles}
+
+
 def compare_with_scan(grid, x, y):
     """Count range returns at (x, y) in base_link that `grid` confirms and contradicts.
 

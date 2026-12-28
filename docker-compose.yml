@@ -89,6 +89,22 @@ services:
     environment: {FASTRTPS_DEFAULT_PROFILES_FILE: /fastdds.xml, HOME: /tmp}
     volumes: ["./docker/fastdds.xml:/fastdds.xml:ro"]
     depends_on: {isaac-sim: {condition: service_healthy}}
+  # The same scenarios with a trained model in the loop: the supervisor gets its
+  # obstacles from the camera images instead of ground truth.
+  isaac-bev-scenarios:
+    <<: *isaac-client
+    build: {context: ., dockerfile: docker/Dockerfile.gpu}
+    image: camera-bev-robot-navigation:gpu
+    command: [/repo/scripts/run_scenarios.sh, --isaac, --camera]
+    environment:
+      FASTRTPS_DEFAULT_PROFILES_FILE: /repo/fastdds.xml
+      HOME: /tmp
+      BEV_MODEL: ${BEV_MODEL:-/models/bev.onnx}
+    volumes: ["./models:/models:ro"]
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
   # Records training data from Isaac Sim into the volume that `train` reads.
   isaac-record:
     <<: *isaac-client
