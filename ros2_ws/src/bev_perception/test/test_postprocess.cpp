@@ -1,0 +1,63 @@
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+#include <vector>
+
+#include "bev_perception/postprocess.hpp"
+
+using namespace bev_perception;  // NOLINT
+
+namespace
+{
+const Grid kGrid{20, 0.1};  // covers -1 m to 1 m
+std::vector<float> empty() {return std::vector<float>(400, 0.0f);}
+}  // namespace
+
+TEST(Postprocess, EmptyGridHasNoObstacles)
+{
+  EXPECT_TRUE(extract_obstacles(empty(), kGrid, 0.5, 5).empty());
+}
+
+TEST(Postprocess, RowIsForwardAndColumnIsLeft)
+{
+  auto grid = empty();
+  grid[19 * 20 + 0] = 0.9f;
+  const auto o = extract_obstacles(grid, kGrid, 0.5, 5);
+  ASSERT_EQ(o.size(), 1u);
+  EXPECT_NEAR(o[0].x, 0.95, 1e-9);
+  EXPECT_NEAR(o[0].y, -0.95, 1e-9);
+  EXPECT_NEAR(o[0].radius, 0.0707, 1e-3);
+  EXPECT_NEAR(o[0].confidence, 0.9, 1e-6);
+}
+
+TEST(Postprocess, CirclesCoverEveryOccupiedCellOfAWall)
+{
+  auto grid = empty();
+  for (int c = 0; c < 20; ++c) {grid[12 * 20 + c] = 1.0f;}
+  const auto obstacles = extract_obstacles(grid, kGrid, 0.5, 5);
+  EXPECT_EQ(obstacles.size(), 4u);
+  for (int c = 0; c < 20; ++c) {
+    const double y = (c + 0.5) * 0.1 - 1.0;
+    bool covered = false;
+    for (const auto & o : obstacles) {
+      covered |= std::hypot(o.x - 0.25, o.y - y) <= o.radius;
+      EXPECT_LT(o.radius, 0.4);
+    }
+    EXPECT_TRUE(covered) << "column " << c;
+  }
+}
+
+TEST(Postprocess, NonFiniteCountsAsOccupied)
+{
+  auto grid = empty();
+  grid[0] = std::numeric_limits<float>::quiet_NaN();
+  EXPECT_EQ(extract_obstacles(grid, kGrid, 0.5, 5).size(), 1u);
+}
+
+TEST(Postprocess, RejectsWrongSizes)
+{
+  EXPECT_THROW(extract_obstacles({0.0f}, kGrid, 0.5, 5), std::invalid_argument);
+  EXPECT_THROW(extract_obstacles(empty(), kGrid, 0.5, 0), std::invalid_argument);
+}

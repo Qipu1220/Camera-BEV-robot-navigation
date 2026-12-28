@@ -9,6 +9,7 @@ __pycache__/
 
 # Data, recordings and model artifacts (never commit datasets)
 /data/
+/models/
 *.mcap
 *.onnx
 *.plan

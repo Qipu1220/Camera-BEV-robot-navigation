@@ -1,0 +1,10 @@
+bev_perception:
+  ros__parameters:
+    base_frame: base_link
+    model_path: /repo/models/proxy_bev.onnx
+    fp16: true
+    grid_resolution: 0.1   # metres per cell; must match the model
+    threshold: 0.5
+    tile_cells: 5
+    sync_tolerance: 0.02   # images further apart are not one frame set
+    partial_timeout: 0.05  # wait this long for a late camera

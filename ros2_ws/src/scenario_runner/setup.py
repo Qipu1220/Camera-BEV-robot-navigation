@@ -17,5 +17,8 @@ setup(
     maintainer_email="maintainer@example.com",
     description="Closed-loop safety scenarios that need no GPU.",
     license="TODO: License declaration",
-    entry_points={"console_scripts": ["run = scenario_runner.run:main"]},
+    entry_points={"console_scripts": [
+        "run = scenario_runner.run:main",
+        "make_proxy_model = scenario_runner.make_proxy_model:main",
+    ]},
 )

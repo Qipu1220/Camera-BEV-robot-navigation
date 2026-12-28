@@ -7,3 +7,19 @@ services:
     build: {context: ., dockerfile: docker/Dockerfile}
     image: camera-bev-robot-navigation:dev
     command: /repo/scripts/run_unit_tests.sh
+  # Camera pipeline with roughly the CPU and memory of a small Jetson Orin.
+  # The GPU is not limited, so its timings say nothing about a real Jetson.
+  jetson-sim:
+    profiles: [gpu]
+    build: {context: ., dockerfile: docker/Dockerfile.gpu}
+    image: camera-bev-robot-navigation:gpu
+    init: true
+    network_mode: none
+    shm_size: 256m
+    mem_limit: 8g
+    # The Cortex-A725 cores of a DGX Spark; list the slow cores with `lscpu -e`.
+    cpuset: ${JETSON_SIM_CPUS:-0-4,10}
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]

@@ -4,8 +4,9 @@ Multi-camera BEV perception and safe navigation for warehouse robots, built with
 ROS 2, TensorRT and Isaac Sim.
 
 > **Status: early development.** The safety layer works in a lightweight 2D
-> simulation with ground-truth obstacles. BEV perception, Nav2 and Isaac Sim are
-> not integrated yet, and nothing has run on a Jetson or a real robot.
+> simulation with ground-truth obstacles. The camera pipeline runs on TensorRT with
+> a hand-made stand-in for the BEV model. There is no trained model, tracker, Nav2
+> or Isaac Sim yet, and nothing has run on a Jetson or a real robot.
 
 ## Try it
 
@@ -23,18 +24,34 @@ Run a single scenario:
 docker compose run --rm scenarios /repo/scripts/run_scenarios.sh person_crossing
 ```
 
+### Camera pipeline (NVIDIA GPU)
+
+Needs an ARM64 machine with the NVIDIA Container Toolkit; developed on a DGX Spark.
+
+```bash
+docker compose build jetson-sim
+docker compose run --rm jetson-sim    # synthetic cameras -> TensorRT -> supervisor
+```
+
+`jetson-sim` limits the CPU cores and memory, not the GPU. It checks that the
+software works on ARM64 with TensorRT; it does **not** predict Jetson speed, power
+or temperature. Choose other cores with `JETSON_SIM_CPUS`.
+
 ## What is here
 
 | Path | Purpose |
 |---|---|
 | `ros2_ws/src/robot_interfaces` | Messages shared by perception, safety and simulation |
 | `ros2_ws/src/safety_supervisor` | C++ node that gates every velocity command |
+| `ros2_ws/src/bev_perception` | C++ TensorRT node: four camera images to obstacles |
 | `ros2_ws/src/scenario_runner` | Closed-loop scenarios: obstacles, a crossing person, sensor faults |
 | `docs/` | [Architecture](docs/architecture.md), [use cases](docs/use-cases.md), [decisions](docs/adr) |
 
 ## Roadmap
 
 - [x] Safety supervisor, fault scenarios, CI
+- [x] TensorRT camera pipeline with a stand-in model
+- [ ] Obstacle tracking (velocity)
 - [ ] Isaac Sim warehouse and Nav2 with simulated LiDAR
 - [ ] Ground-truth BEV from the simulator
 - [ ] BEV occupancy model trained on ±10 m indoor data

@@ -4,7 +4,9 @@ Solid boxes exist today. Dashed boxes are planned.
 
 ```mermaid
 flowchart LR
-  cam[Cameras]:::planned --> bev[BEV perception<br/>C++ / CUDA / TensorRT]:::planned
+  cam[Cameras]:::planned --> bev[bev_perception<br/>C++ / TensorRT, stand-in model]
+  run -- synthetic camera images --> bev
+  bev -- perception/obstacles, no velocity --> sup
   bev --> track[Tracking]:::planned
   track -- perception/obstacles --> sup[safety_supervisor]
   bev --> costmap[Nav2 costmap plugin]:::planned
@@ -25,10 +27,22 @@ data source changes.
 | Topic | Type | Notes |
 |---|---|---|
 | `perception/obstacles` | `robot_interfaces/TrackedObstacleArray` | In `base_link`; stamped with **capture** time |
+| `camera/{front,rear,left,right}/image` | `sensor_msgs/Image` | Packed `rgb8` at the model input size; stamped with capture time |
 | `odom` | `nav_msgs/Odometry` | Measured velocity |
 | `cmd_vel_nav` | `geometry_msgs/TwistStamped` | Planner request; Nav2 needs `enable_stamped_cmd_vel: true` |
 | `cmd_vel` | `geometry_msgs/TwistStamped` | Only the supervisor publishes this |
 | `safety/status` | `robot_interfaces/SafetyStatus` | Action, reason, time to collision |
+
+## BEV perception
+
+`bev_node` runs one ONNX model with TensorRT. The model contract is in
+`bev_perception/engine.hpp`: four `uint8` RGB images in, one occupancy grid out.
+
+- The four images of one moment are processed together. If a camera is missing for
+  50 ms, the rest are processed and that sector is reported as not visible.
+- Every occupied cell is covered by a circle, one per 0.5 m tile.
+- `make_proxy_model` writes the stand-in model. It is not trained: it projects the
+  floor and looks for the red discs that `scenario_runner --camera` draws.
 
 ## Supervisor rules
 
@@ -50,4 +64,7 @@ Evaluated in order at 20 Hz. The first STOP wins.
   robot also needs an independent hardware stop (safety-rated sensor, E-stop)
   and a motor controller that halts when `cmd_vel` stops arriving.
 - Obstacles are circles with constant velocity; the base is differential drive.
-- It cannot react to an obstacle that perception does not report.
+- `bev_node` reports zero velocity until there is a tracker, so moving people and
+  forklifts are treated as static. Do not use it around either.
+- `bev_node` cannot report cells that no camera sees, such as right next to the robot.
+- The supervisor cannot react to an obstacle that perception does not report.

@@ -1,6 +1,7 @@
 """Drive the real safety supervisor through closed-loop scenarios."""
 
 import argparse
+import array
 import json
 import math
 import sys
@@ -12,8 +13,11 @@ from geometry_msgs.msg import TwistStamped
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
+from rclpy.time import Time
 from robot_interfaces.msg import SafetyStatus, TrackedObstacle, TrackedObstacleArray
+from sensor_msgs.msg import Image
 
+from scenario_runner.cameras import HEIGHT, WIDTH, Renderer
 from scenario_runner.world import MARGIN, SCENARIOS, Scenario, World
 
 DT = 0.02  # 50 Hz physics and odometry
@@ -23,12 +27,22 @@ IDLE = Scenario("idle", (0.0, 0.0), "CLEAR", True)
 
 
 class Runner(Node):
-    def __init__(self):
+    def __init__(self, camera=False):
         super().__init__("scenario_runner")
+        self.renderer = Renderer() if camera else None
+        self.latencies = []  # capture to obstacles, seconds
+        self.partial = 0  # frame sets with a missing camera
         self.nav_pub = self.create_publisher(TwistStamped, "cmd_vel_nav", 1)
         self.odom_pub = self.create_publisher(Odometry, "odom", qos_profile_sensor_data)
-        self.obstacle_pub = self.create_publisher(
-            TrackedObstacleArray, "perception/obstacles", qos_profile_sensor_data)
+        if camera:
+            self.image_pubs = {
+                s: self.create_publisher(Image, f"camera/{s}/image", qos_profile_sensor_data)
+                for s in SECTORS}
+            self.create_subscription(TrackedObstacleArray, "perception/obstacles",
+                                     self._on_obstacles, qos_profile_sensor_data)
+        else:
+            self.obstacle_pub = self.create_publisher(
+                TrackedObstacleArray, "perception/obstacles", qos_profile_sensor_data)
         self.create_subscription(TwistStamped, "cmd_vel", self._on_command, 1)
         self.create_subscription(SafetyStatus, "safety/status", self._on_status, 10)
         self.command = (0.0, 0.0)
@@ -37,6 +51,11 @@ class Runner(Node):
 
     def _on_command(self, msg):
         self.command = (msg.twist.linear.x, msg.twist.angular.z)
+
+    def _on_obstacles(self, msg):
+        age = self.get_clock().now() - Time.from_msg(msg.header.stamp)
+        self.latencies.append(age.nanoseconds / 1e9)
+        self.partial += not all(getattr(msg, f"{s}_visible") for s in SECTORS)
 
     def _on_status(self, msg):
         self.status = msg
@@ -70,6 +89,24 @@ class Runner(Node):
 
         if not with_perception:
             return
+        if self.renderer:
+            self._publish_images(world, scenario, stamp)
+        else:
+            self._publish_ground_truth(world, scenario, stamp)
+
+    def _publish_images(self, world, scenario, stamp):
+        discs = [(x, y, actor.radius) for actor, x, y, _, _ in world.obstacles()
+                 if world.t >= actor.visible_from]
+        for sector, publisher in self.image_pubs.items():
+            if world.t >= scenario.camera_lost.get(sector, math.inf):
+                continue
+            msg = Image(height=HEIGHT, width=WIDTH, encoding="rgb8", step=WIDTH * 3)
+            msg.header.stamp = stamp
+            msg.header.frame_id = f"camera_{sector}"
+            msg.data = array.array("B", self.renderer.render(sector, discs).tobytes())
+            publisher.publish(msg)
+
+    def _publish_ground_truth(self, world, scenario, stamp):
         msg = TrackedObstacleArray()
         msg.header.stamp = stamp
         msg.header.frame_id = "base_link"
@@ -90,6 +127,14 @@ class Runner(Node):
             rclpy.spin_once(self, timeout_sec=0.1)
         return self.status is not None
 
+    def wait_for_perception(self, timeout=120.0):
+        """Feed images until obstacles come back; building the engine takes a while."""
+        deadline = time.monotonic() + timeout
+        while not self.latencies and time.monotonic() < deadline:
+            self._publish(World([]), IDLE, (0.0, 0.0), True)
+            self._spin_until(time.monotonic() + 0.1)
+        return bool(self.latencies)
+
     def run(self, scenario):
         # Feed a parked robot first, so state from the last scenario is cleared.
         parked = World([])
@@ -99,6 +144,8 @@ class Runner(Node):
 
         world = World(scenario.actors)
         self.reasons.clear()
+        self.latencies.clear()
+        self.partial = 0
         clearance = world.clearance()
         next_tick = time.monotonic()
         for i in range(round(scenario.duration / DT)):
@@ -116,7 +163,9 @@ class Runner(Node):
             "moved": world.x > 0.5,
             "final_state": stopped == scenario.expect_stopped,
         }
-        return {
+        if self.renderer and not scenario.camera_lost:
+            checks["no_images_dropped"] = self.partial == 0
+        result = {
             "scenario": scenario.name,
             "passed": all(checks.values()),
             "checks": checks,
@@ -124,27 +173,45 @@ class Runner(Node):
             "distance_m": round(world.x, 2),
             "reasons": list(self.reasons),
         }
+        if self.latencies:
+            ordered = sorted(self.latencies)
+            result["perception_ms"] = {
+                "median": round(1000 * ordered[len(ordered) // 2], 1),
+                "max": round(1000 * ordered[-1], 1)}
+            result["frame_sets"] = {"received": len(ordered), "partial": self.partial}
+        return result
 
 
 def main():
     names = [s.name for s in SCENARIOS]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scenario", nargs="*", help=f"any of: {', '.join(names)}")
+    parser.add_argument("--camera", action="store_true",
+                        help="render images for bev_perception instead of ground truth; "
+                             "skips moving obstacles, which need a tracker")
     args = parser.parse_args(rclpy.utilities.remove_ros_args(sys.argv)[1:])
     unknown = set(args.scenario) - set(names)
     if unknown:
         parser.error(f"unknown scenario: {', '.join(sorted(unknown))}")
 
+    selected = [s for s in SCENARIOS if not args.scenario or s.name in args.scenario]
+    if args.camera:
+        moving = [s.name for s in selected if any(a.vx or a.vy for a in s.actors)]
+        if args.scenario and moving:
+            parser.error(f"not supported with --camera: {', '.join(moving)}")
+        selected = [s for s in selected if s.name not in moving]
+
     rclpy.init()
-    node = Runner()
+    node = Runner(camera=args.camera)
     try:
         if not node.wait_for_supervisor():
             print("safety_supervisor is not publishing safety/status", file=sys.stderr)
             return 2
+        if args.camera and not node.wait_for_perception():
+            print("bev_perception is not publishing perception/obstacles", file=sys.stderr)
+            return 2
         results = []
-        for scenario in SCENARIOS:
-            if args.scenario and scenario.name not in args.scenario:
-                continue
+        for scenario in selected:
             results.append(node.run(scenario))
             print(json.dumps(results[-1]), flush=True)
         passed = sum(r["passed"] for r in results)
