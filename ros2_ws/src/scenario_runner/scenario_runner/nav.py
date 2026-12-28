@@ -11,14 +11,19 @@ from nav2_msgs.action import NavigateToPose
 from nav2_msgs.srv import ClearEntireCostmap
 from rclpy.action import ActionClient
 from rclpy.qos import qos_profile_sensor_data
-from sensor_msgs.msg import LaserScan
+from sensor_msgs.msg import Image, LaserScan
 from std_srvs.srv import Trigger
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
+from visualization_msgs.msg import Marker, MarkerArray
 
 from scenario_runner import lidar
-from scenario_runner.run import DT, IDLE, PERCEPTION_EVERY, Runner
-from scenario_runner.world import MARGIN, Actor, World, shelf
+from scenario_runner.run import DT, IDLE, PERCEPTION_EVERY, SECTORS, Runner
+from scenario_runner.world import HALF_LENGTH, HALF_WIDTH, MARGIN, Actor, World, shelf
 
+ACTOR_HEIGHT = 1.8  # in Isaac Sim, m
+LOW_HEIGHT = 0.15  # below the LiDAR plane at 0.2 m
+SENSOR_YIELD = 0.9  # share of the requested scans and images that must arrive
+SCAN_SLACK = 0.05  # range error allowed when checking the margin with the scan, m
 GOAL_TOLERANCE = 0.35  # Nav2 stops within 0.25 m, then the robot brakes
 
 
@@ -104,6 +109,10 @@ class NavRunner(Runner):
         msg.ranges = array.array("f", lidar.scan(discs))
         self.scan_pub.publish(msg)
 
+    def _sensor_checks(self):
+        """Checks on the sensor source; the 2D LiDAR above needs none."""
+        return {}
+
     def _park_until(self, future, timeout):
         """Keep the sensors of a parked robot alive while waiting; True when done."""
         deadline = time.monotonic() + timeout
@@ -154,6 +163,7 @@ class NavRunner(Runner):
         arrived = succeeded and distance <= GOAL_TOLERANCE
         checks = {
             "margin_kept": clearance >= MARGIN,
+            **self._sensor_checks(),
             "expected_reason": scenario.expected_reason in self.reasons,
             "moved": math.hypot(world.x, world.y) > 0.5,
             "arrival": arrived == scenario.expect_arrival,
@@ -167,3 +177,92 @@ class NavRunner(Runner):
             "time_s": round(travel_time, 1),
             "reasons": list(self.reasons),
         }
+
+
+class IsaacRunner(NavRunner):
+    """Takes the scan and the camera images from Isaac Sim instead of the 2D LiDAR.
+
+    This node still owns the robot and the actors. It sends their poses to
+    `isaac/sensor_server.py`, which answers with sensor data that carries their stamp.
+    """
+
+    def __init__(self, camera=False):
+        super().__init__(camera)
+        self.scan_count = 0
+        self.scan_clearance = math.inf  # to anything, including the warehouse itself
+        self.image_counts = dict.fromkeys(SECTORS, 0)
+        self.scene_pub = self.create_publisher(MarkerArray, "sim/scene", 1)
+        self.create_subscription(LaserScan, "scan", self._on_scan, qos_profile_sensor_data)
+        for sector in SECTORS:
+            self.create_subscription(
+                Image, f"camera/{sector}/image",
+                lambda _, s=sector: self._on_image(s), qos_profile_sensor_data)
+
+    def _on_scan(self, msg):
+        self.scan_count += 1
+        self.scan_clearance = min(self.scan_clearance, lidar.clearance(
+            msg.ranges, HALF_LENGTH, HALF_WIDTH))
+
+    def _on_image(self, sector):
+        self.image_counts[sector] += 1
+
+    def _publish_scan(self, world, stamp):
+        """Send the scene; the first marker is the robot, the others are actors."""
+        robot = Marker(ns="robot", type=Marker.CUBE)
+        robot.pose.position.x, robot.pose.position.y = world.x, world.y
+        robot.pose.orientation.z = math.sin(world.yaw / 2)
+        robot.pose.orientation.w = math.cos(world.yaw / 2)
+        markers = [robot]
+        for i, actor in enumerate(world.actors):
+            if world.t < actor.visible_from:
+                continue
+            x, y, vx, vy = actor.state(world.t)
+            heading = math.atan2(vy, vx)
+            height = ACTOR_HEIGHT if actor.lidar_visible else LOW_HEIGHT
+            marker = Marker(ns=str(actor.class_id), id=i, type=Marker.CYLINDER)
+            marker.pose.position.x, marker.pose.position.y = float(x), float(y)
+            marker.pose.position.z = height / 2
+            marker.pose.orientation.z = math.sin(heading / 2)
+            marker.pose.orientation.w = math.cos(heading / 2)
+            marker.scale.x = marker.scale.y = 2.0 * actor.radius
+            marker.scale.z = height
+            markers.append(marker)
+        for marker in markers:
+            marker.header.stamp = stamp
+            marker.header.frame_id = "odom"
+        self.scene_pub.publish(MarkerArray(markers=markers))
+
+    def wait_for_nav2(self, timeout=60.0):
+        deadline = time.monotonic() + timeout
+        while not self.scan_count and time.monotonic() < deadline:
+            self._park(PERCEPTION_EVERY)
+        if not self.scan_count:
+            self.get_logger().error("Isaac Sim is not publishing scan")
+            return False
+        return super().wait_for_nav2(timeout)
+
+    def _drive(self, world, scenario, request, until=lambda: False):
+        self.scan_count = 0
+        self.scan_clearance = math.inf
+        self.image_counts = dict.fromkeys(SECTORS, 0)
+        clearance = super()._drive(world, scenario, request, until)
+        # Taken now, because the robot is parked at the start again after the drive.
+        self.sensors = {
+            "expected": round(world.t / (DT * PERCEPTION_EVERY)),
+            "scans": self.scan_count,
+            "images": dict(self.image_counts),
+            "min_scan_clearance_m": None if math.isinf(self.scan_clearance)
+            else round(self.scan_clearance, 2)}
+        return clearance
+
+    def _sensor_checks(self):
+        enough = SENSOR_YIELD * self.sensors["expected"]
+        gap = self.sensors["min_scan_clearance_m"]
+        return {
+            "scan_margin_kept": gap is None or gap >= MARGIN - SCAN_SLACK,
+            "scans_received": self.sensors["scans"] >= enough,
+            "images_received": min(self.sensors["images"].values()) >= enough,
+        }
+
+    def run(self, scenario):
+        return {**super().run(scenario), "sensors": self.sensors}

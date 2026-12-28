@@ -11,6 +11,8 @@ flowchart LR
   bev --> costmap[Nav2 costmap plugin]:::planned
   costmap --> nav[Nav2]
   run -- scan, odom, tf --> nav
+  run -- sim/scene --> isaac[Isaac Sim warehouse<br/>replaces the 2D scan]
+  isaac -- scan --> nav
   nav -- cmd_vel_nav --> sup
   run[scenario_runner<br/>2D world, ground truth] -- perception/obstacles --> sup
   run -- cmd_vel_nav, odom --> sup
@@ -31,6 +33,7 @@ data source changes.
 | `odom` | `nav_msgs/Odometry` | Measured velocity and pose; the pose may drift but must not jump |
 | `scan` | `sensor_msgs/LaserScan` | Beams that hit nothing read infinity; Nav2 plans on this |
 | `cmd_vel_nav` | `geometry_msgs/TwistStamped` | Planner request; Nav2 needs `enable_stamped_cmd_vel: true` |
+| `sim/scene` | `visualization_msgs/MarkerArray` | Simulation only: robot and obstacle poses for Isaac Sim |
 | `/tf` | `odom` → `base_link` → `lidar` | Same pose as `odom` |
 | `cmd_vel` | `geometry_msgs/TwistStamped` | Only the supervisor publishes this |
 | `safety/status` | `robot_interfaces/SafetyStatus` | Action, reason, time to collision |
@@ -63,6 +66,20 @@ path. Its `cmd_vel` is remapped to `cmd_vel_nav`, so the supervisor has the last
 - Nav2 does not know why the robot was stopped. If that lasts, it runs its recovery
   behaviors, which also pass through the supervisor.
 
+## Isaac Sim
+
+`isaac/sensor_server.py` is only a sensor. `scenario_runner --isaac` still moves the
+robot and the obstacles and judges the result, so the scenarios are those of `--nav`.
+
+- Every scan and image carries the stamp of the scene it shows. The renderer is four
+  steps behind, about 0.17 s from pose to image on a DGX Spark; `RENDER_DELAY` accounts
+  for this and must be measured again after an Isaac Sim update.
+- The LiDAR casts rays against collision shapes. It has no noise or reflectivity.
+- The cameras have the geometry of `cameras.py`. Nothing reads the images yet, because
+  the stand-in model only knows red discs; the scenarios check that they arrive.
+- The supervisor still gets ground truth, which does not include the building. The scan
+  is checked against the margin as well, so contact with a rack fails a scenario.
+
 ## Supervisor rules
 
 Evaluated in order at 20 Hz. The first STOP wins.
@@ -84,6 +101,8 @@ Evaluated in order at 20 Hz. The first STOP wins.
   robot also needs an independent hardware stop (safety-rated sensor, E-stop)
   and a motor controller that halts when `cmd_vel` stops arriving.
 - Obstacles are circles with constant velocity; the base is differential drive.
+- In Isaac Sim the robot has no body or wheels, people slide without walking, and
+  pallets are cylinders.
 - Nav2 sees only the LiDAR plane. At an object below it, such as an empty pallet,
   the supervisor stops the robot and the goal is not reached (`nav_low_pallet`). The
   planned costmap plugin is meant to close this gap.

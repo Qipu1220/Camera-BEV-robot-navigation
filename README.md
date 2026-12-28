@@ -6,8 +6,9 @@ ROS 2, TensorRT and Isaac Sim.
 > **Status: early development.** The safety layer works in a lightweight 2D
 > simulation with ground-truth obstacles. The camera pipeline runs on TensorRT with
 > a hand-made stand-in for the BEV model and tracks moving obstacles. Nav2 drives to
-> goals in the same 2D simulation, planning on a simulated LiDAR. There is no
-> trained model or Isaac Sim yet, and nothing has run on a Jetson or a real robot.
+> goals in the same 2D simulation, planning on a simulated LiDAR, or in an Isaac Sim
+> warehouse. There is no trained model yet, and nothing has run on a Jetson or a real
+> robot.
 
 ## Try it
 
@@ -46,6 +47,22 @@ docker compose run --rm jetson-sim    # synthetic cameras -> TensorRT -> supervi
 software works on ARM64 with TensorRT; it does **not** predict Jetson speed, power
 or temperature. Choose other cores with `JETSON_SIM_CPUS`.
 
+### Isaac Sim warehouse (DGX Spark)
+
+The navigation scenarios again, with the LiDAR and four cameras of Isaac Sim 6.3.
+Running it means accepting the
+[NVIDIA Omniverse license](https://docs.omniverse.nvidia.com/platform/latest/common/NVIDIA_Omniverse_License_Agreement.html).
+The image is a 17 GB download, and the first start takes several minutes to fetch the
+scene from NVIDIA and compile shaders.
+
+```bash
+export ACCEPT_EULA=Y
+docker compose --profile isaac run --rm --build isaac-scenarios
+docker compose --profile isaac down        # stops Isaac Sim, keeps its caches
+```
+
+Tested on a DGX Spark with driver 595.112; NVIDIA validates 580.159.
+
 ## What is here
 
 | Path | Purpose |
@@ -55,6 +72,7 @@ or temperature. Choose other cores with `JETSON_SIM_CPUS`.
 | `ros2_ws/src/bev_perception` | C++ TensorRT node: four camera images to tracked obstacles |
 | `ros2_ws/src/robot_navigation` | Nav2 configuration and launch file |
 | `ros2_ws/src/scenario_runner` | Closed-loop scenarios: obstacles, people, sensor faults, Nav2 goals |
+| `isaac/` | Isaac Sim as a sensor: robot and obstacle poses in, scan and images out |
 | `docs/` | [Architecture](docs/architecture.md), [use cases](docs/use-cases.md), [decisions](docs/adr) |
 
 ## Roadmap
@@ -63,7 +81,7 @@ or temperature. Choose other cores with `JETSON_SIM_CPUS`.
 - [x] TensorRT camera pipeline with a stand-in model
 - [x] Obstacle tracking (velocity)
 - [x] Nav2 with simulated LiDAR in the 2D world
-- [ ] Isaac Sim warehouse
+- [x] Isaac Sim warehouse (sensors only; the robot has no physics)
 - [ ] Ground-truth BEV from the simulator
 - [ ] BEV occupancy model trained on ±10 m indoor data
 - [ ] Stop-event recording and replay (MCAP)

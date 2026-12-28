@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Start the supervisor, run the scenarios against it, return their exit code.
 # With --camera as first argument, bev_perception runs in the loop as well; with
-# --nav, Nav2 does.
+# --nav, Nav2 does; with --isaac, Nav2 on the sensors of a running Isaac Sim.
 set -eo pipefail
 cd "$(dirname "$0")/../ros2_ws"
 source /opt/ros/jazzy/setup.bash
@@ -10,7 +10,7 @@ source install/setup.bash
 launch=(safety_supervisor supervisor.launch.py)
 if [[ "${1:-}" == --camera ]]; then
   launch=(bev_perception camera_pipeline.launch.py)
-elif [[ "${1:-}" == --nav ]]; then
+elif [[ "${1:-}" == --nav || "${1:-}" == --isaac ]]; then
   launch=(robot_navigation navigation.launch.py)
 fi
 
