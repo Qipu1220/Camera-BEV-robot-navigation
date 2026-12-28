@@ -34,6 +34,23 @@ Nav2 plans on a simulated LiDAR and drives through the supervisor. No GPU needed
 docker compose run --rm scenarios /repo/scripts/run_scenarios.sh --nav
 ```
 
+### Record and replay stops
+
+With `RECORD_DIR`, every stop is saved as an MCAP bag, from 5 s before to 3 s after it.
+At the end the supervisor code repeats the recorded decisions; any difference is an error.
+This works with `--nav` too.
+
+```bash
+docker compose run --rm -e RECORD_DIR=/recordings -v ./data/recordings:/recordings scenarios
+```
+
+To replay the bags later, for example after changing the supervisor:
+
+```bash
+docker compose run --rm --build -v ./data/recordings:/recordings scenarios \
+  bash -c '. install/setup.bash && ros2 run stop_events replay /recordings/*/stop_*'
+```
+
 ### Camera pipeline (NVIDIA GPU)
 
 Needs an ARM64 machine with the NVIDIA Container Toolkit; developed on a DGX Spark.
@@ -96,6 +113,7 @@ be on free floor; the recorder stops if it is not. Images take about 1.2 MB per 
 | `ros2_ws/src/safety_supervisor` | C++ node that gates every velocity command |
 | `ros2_ws/src/bev_perception` | C++ TensorRT node: four camera images to tracked obstacles |
 | `ros2_ws/src/robot_navigation` | Nav2 configuration and launch file |
+| `ros2_ws/src/stop_events` | C++ recorder that saves each stop as MCAP, and the replay of its decisions |
 | `ros2_ws/src/scenario_runner` | Closed-loop scenarios: obstacles, people, sensor faults, Nav2 goals |
 | `isaac/` | Isaac Sim as a sensor: robot and obstacle poses in; scan, images and true BEV grid out |
 | `training/` | BEV model in PyTorch: training, ONNX export, evaluation |
@@ -111,7 +129,7 @@ be on free floor; the recorder stops if it is not. Images take about 1.2 MB per 
 - [x] Ground-truth BEV from the simulator
 - [x] Recorder and training code for the BEV model
 - [ ] BEV occupancy model trained on ±10 m indoor data
-- [ ] Stop-event recording and replay (MCAP)
+- [x] Stop-event recording and replay (MCAP)
 - [ ] Latency and thermal benchmarks on Jetson Orin
 
 ## Limits

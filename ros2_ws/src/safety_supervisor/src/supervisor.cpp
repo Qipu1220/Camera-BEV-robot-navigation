@@ -87,8 +87,8 @@ std::optional<double> time_to_collision(
   return earliest;
 }
 
-Supervisor::Supervisor(const Config & config)
-: config_(config)
+Supervisor::Supervisor(const Config & config, std::optional<double> last_stop)
+: config_(config), last_stop_(last_stop)
 {
   for (const double v : {config.half_length, config.half_width, config.margin,
       config.max_linear, config.max_angular, config.max_decel, config.reaction_time,

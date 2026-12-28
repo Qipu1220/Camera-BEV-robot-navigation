@@ -9,6 +9,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/TrackedObstacle.msg"
   "msg/TrackedObstacleArray.msg"
   "msg/SafetyStatus.msg"
+  "msg/SupervisorConfig.msg"
+  "msg/SupervisorTick.msg"
   DEPENDENCIES std_msgs
 )
 
