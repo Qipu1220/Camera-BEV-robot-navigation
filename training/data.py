@@ -67,8 +67,11 @@ class Episodes(torch.utils.data.Dataset):
         # Exposure and white balance per camera, then sensor noise.
         gain = rng.uniform(0.7, 1.3, (4, 1, 1, 1)) * rng.uniform(0.9, 1.1, (4, 1, 1, 3))
         images = images * gain.astype(np.float32)
-        images += rng.normal(0.0, rng.uniform(0.0, 6.0), images.shape).astype(np.float32)
-        images = images.clip(0, 255).astype(np.uint8)
+        # In place and in float32: this is most of the time to load a sample.
+        noise = rng.standard_normal(images.shape, dtype=np.float32)
+        noise *= rng.uniform(0.0, 6.0)
+        images += noise
+        images = images.clip(0, 255, out=images).astype(np.uint8)
         if rng.random() < self.drop_camera:
             images, labels = self.drop(images, labels, rng.integers(len(MOUNTS)))
         return images, labels

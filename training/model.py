@@ -103,7 +103,8 @@ class Deployed(nn.Module):
         self.model = model
 
     def forward(self, images):
-        return self.model(images.unsqueeze(0)).softmax(1)[:, OCCUPIED:OCCUPIED + 1]
+        # TensorRT accepts uint8 only as the input of a cast, so that has to come first.
+        return self.model(images.float().unsqueeze(0)).softmax(1)[:, OCCUPIED:OCCUPIED + 1]
 
 
 def export(model, path):

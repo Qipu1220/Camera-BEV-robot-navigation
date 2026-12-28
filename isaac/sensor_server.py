@@ -23,7 +23,9 @@ parser.add_argument("--ready-file", type=pathlib.Path, default="/tmp/ready")
 args, _ = parser.parse_known_args()
 args.ready_file.unlink(missing_ok=True)
 
-app = SimulationApp({"headless": True, "renderer": "RaytracedLighting"})
+# Nobody looks at the viewport; rendering it would only slow the cameras down.
+app = SimulationApp({"headless": True, "renderer": "RaytracedLighting",
+                     "disable_viewport_updates": True})
 
 import isaacsim.core.experimental.utils.app as app_utils  # noqa: E402
 
