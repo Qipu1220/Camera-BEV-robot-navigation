@@ -67,13 +67,15 @@ class Runner(Node):
             rclpy.spin_once(self, timeout_sec=left)
 
     def _publish(self, world, scenario, request, with_perception):
+        """Publish one tick and return its stamp; without a request Nav2 commands."""
         stamp = self.get_clock().now().to_msg()
 
-        nav = TwistStamped()
-        nav.header.stamp = stamp
-        nav.header.frame_id = "base_link"
-        nav.twist.linear.x, nav.twist.angular.z = map(float, request)
-        self.nav_pub.publish(nav)
+        if request is not None:
+            nav = TwistStamped()
+            nav.header.stamp = stamp
+            nav.header.frame_id = "base_link"
+            nav.twist.linear.x, nav.twist.angular.z = map(float, request)
+            self.nav_pub.publish(nav)
 
         odom = Odometry()
         odom.header.stamp = stamp
@@ -87,12 +89,12 @@ class Runner(Node):
         odom.twist.twist.angular.z = world.angular
         self.odom_pub.publish(odom)
 
-        if not with_perception:
-            return
-        if self.renderer:
-            self._publish_images(world, scenario, stamp)
-        else:
-            self._publish_ground_truth(world, scenario, stamp)
+        if with_perception:
+            if self.renderer:
+                self._publish_images(world, scenario, stamp)
+            else:
+                self._publish_ground_truth(world, scenario, stamp)
+        return stamp
 
     def _publish_images(self, world, scenario, stamp):
         discs = [(x, y, actor.radius) for actor, x, y, _, _ in world.obstacles()
@@ -135,26 +137,36 @@ class Runner(Node):
             self._spin_until(time.monotonic() + 0.1)
         return bool(self.latencies)
 
-    def run(self, scenario):
-        # Feed a parked robot first, so state from the last scenario is cleared.
+    def _park(self, ticks):
+        """Publish a robot that stands at the origin of an empty world."""
         parked = World([])
-        for i in range(50):
+        for i in range(ticks):
             self._publish(parked, IDLE, (0.0, 0.0), i % PERCEPTION_EVERY == 0)
             self._spin_until(time.monotonic() + DT)
 
-        world = World(scenario.actors)
+    def _drive(self, world, scenario, request, until=lambda: False):
+        """Simulate until the time limit or `until`; return the smallest clearance."""
         self.reasons.clear()
         self.latencies.clear()
         self.partial = 0
         clearance = world.clearance()
         next_tick = time.monotonic()
         for i in range(round(scenario.duration / DT)):
+            if until():
+                break
             perceive = i % PERCEPTION_EVERY == 0 and world.t < scenario.perception_frozen_at
-            self._publish(world, scenario, scenario.command, perceive)
+            self._publish(world, scenario, request, perceive)
             next_tick += DT
             self._spin_until(next_tick)
             world.step(*self.command, DT)
             clearance = min(clearance, world.clearance())
+        return clearance
+
+    def run(self, scenario):
+        # Feed a parked robot first, so state from the last scenario is cleared.
+        self._park(50)
+        world = World(scenario.actors)
+        clearance = self._drive(world, scenario, scenario.command)
 
         stopped = abs(world.linear) < 0.01
         checks = {
@@ -183,26 +195,39 @@ class Runner(Node):
 
 
 def main():
-    names = [s.name for s in SCENARIOS]
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("scenario", nargs="*", help=f"any of: {', '.join(names)}")
-    parser.add_argument("--camera", action="store_true",
-                        help="render images for bev_perception instead of ground truth")
+    parser.add_argument("scenario", nargs="*", help="names to run; default: all")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--camera", action="store_true",
+                      help="render images for bev_perception instead of ground truth")
+    mode.add_argument("--nav", action="store_true",
+                      help="let Nav2 drive to goals, using simulated LiDAR")
     args = parser.parse_args(rclpy.utilities.remove_ros_args(sys.argv)[1:])
+    if args.nav:
+        # Imported here so that the other modes do not need Nav2.
+        from scenario_runner.nav import NAV_SCENARIOS, NavRunner
+        scenarios, runner = NAV_SCENARIOS, NavRunner
+    else:
+        scenarios, runner = SCENARIOS, Runner
+    names = [s.name for s in scenarios]
     unknown = set(args.scenario) - set(names)
     if unknown:
-        parser.error(f"unknown scenario: {', '.join(sorted(unknown))}")
+        parser.error(f"unknown scenario: {', '.join(sorted(unknown))}; "
+                     f"choose from {', '.join(names)}")
 
-    selected = [s for s in SCENARIOS if not args.scenario or s.name in args.scenario]
+    selected = [s for s in scenarios if not args.scenario or s.name in args.scenario]
 
     rclpy.init()
-    node = Runner(camera=args.camera)
+    node = runner(camera=args.camera)
     try:
         if not node.wait_for_supervisor():
             print("safety_supervisor is not publishing safety/status", file=sys.stderr)
             return 2
         if args.camera and not node.wait_for_perception():
             print("bev_perception is not publishing perception/obstacles", file=sys.stderr)
+            return 2
+        if args.nav and not node.wait_for_nav2():
+            print("Nav2 did not become active", file=sys.stderr)
             return 2
         results = []
         for scenario in selected:

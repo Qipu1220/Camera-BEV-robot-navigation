@@ -14,3 +14,4 @@ jobs:
       - run: docker compose build scenarios
       - run: docker compose run --rm --no-deps unit-tests
       - run: docker compose run --rm --no-deps scenarios
+      - run: docker compose run --rm --no-deps scenarios /repo/scripts/run_scenarios.sh --nav

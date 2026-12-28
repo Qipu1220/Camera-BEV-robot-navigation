@@ -23,12 +23,20 @@ class Actor:
     start_time: float = 0.0
     stop_time: float = math.inf
     visible_from: float = 0.0  # hidden from perception before this time
+    lidar_visible: bool = True  # False for objects below the LiDAR plane
 
     def state(self, t):
         moving = self.start_time <= t < self.stop_time
         dt = max(0.0, min(t, self.stop_time) - self.start_time)
         velocity = (self.vx, self.vy) if moving else (0.0, 0.0)
         return self.x + self.vx * dt, self.y + self.vy * dt, *velocity
+
+
+def shelf(x_start, x_end, y, radius=0.3):
+    """Return a row of overlapping circles along the x axis."""
+    count = math.ceil((x_end - x_start) / radius) + 1
+    step = (x_end - x_start) / (count - 1)
+    return [Actor(x_start + i * step, y, radius=radius) for i in range(count)]
 
 
 @dataclass
