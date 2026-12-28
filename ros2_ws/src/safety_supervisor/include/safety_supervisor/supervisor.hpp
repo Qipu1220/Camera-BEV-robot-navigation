@@ -70,10 +70,15 @@ class Supervisor
 {
 public:
   /// Throws std::invalid_argument if the configuration is unsafe.
-  explicit Supervisor(const Config & config);
+  /// `last_stop` continues from the state of an earlier supervisor, for replay.
+  explicit Supervisor(
+    const Config & config, std::optional<double> last_stop = std::nullopt);
 
   /// `now` is a monotonic time in seconds.
   Decision decide(const Inputs & inputs, double now);
+
+  /// Time of the last stop while it still affects decisions.
+  std::optional<double> last_stop() const {return last_stop_;}
 
 private:
   Decision evaluate(const Inputs & inputs) const;

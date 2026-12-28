@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -12,14 +13,17 @@
 #include "nav_msgs/msg/odometry.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "robot_interfaces/msg/safety_status.hpp"
+#include "robot_interfaces/msg/supervisor_tick.hpp"
 #include "robot_interfaces/msg/tracked_obstacle_array.hpp"
 #include "safety_supervisor/supervisor.hpp"
+#include "safety_supervisor/tick.hpp"
 
 namespace safety_supervisor
 {
 using geometry_msgs::msg::TwistStamped;
 using nav_msgs::msg::Odometry;
 using robot_interfaces::msg::SafetyStatus;
+using robot_interfaces::msg::SupervisorTick;
 using robot_interfaces::msg::TrackedObstacleArray;
 using SteadyClock = std::chrono::steady_clock;
 
@@ -29,7 +33,8 @@ public:
   SupervisorNode()
   : Node("safety_supervisor"),
     base_frame_(declare_parameter<std::string>("base_frame", "base_link")),
-    supervisor_(load_config())
+    config_(load_config()),
+    supervisor_(config_)
   {
     const double rate = declare_parameter<double>("rate_hz", 20.0);
     if (!std::isfinite(rate) || rate <= 0.0) {
@@ -38,6 +43,7 @@ public:
 
     command_pub_ = create_publisher<TwistStamped>("cmd_vel", 1);
     status_pub_ = create_publisher<SafetyStatus>("safety/status", 10);
+    tick_pub_ = create_publisher<SupervisorTick>("safety/tick", 10);
 
     command_sub_ = create_subscription<TwistStamped>(
       "cmd_vel_nav", 1, [this](TwistStamped::ConstSharedPtr m) {
@@ -50,7 +56,7 @@ public:
       });
     perception_sub_ = create_subscription<TrackedObstacleArray>(
       "perception/obstacles", rclcpp::SensorDataQoS().keep_last(1),
-      [this](TrackedObstacleArray::ConstSharedPtr m) {on_perception(*m);});
+      [this](TrackedObstacleArray::ConstSharedPtr m) {on_perception(std::move(m));});
 
     // Wall timer: the supervisor must keep running if simulated time freezes.
     timer_ = create_wall_timer(
@@ -107,25 +113,17 @@ private:
     return c;
   }
 
-  void on_perception(const TrackedObstacleArray & m)
+  void on_perception(TrackedObstacleArray::ConstSharedPtr m)
   {
-    if (m.header.frame_id != base_frame_) {
+    if (m->header.frame_id != base_frame_) {
       // Dropping it lets the previous message age out, which stops the robot.
       RCLCPP_ERROR_THROTTLE(
         get_logger(), *get_clock(), 1000, "obstacles are in '%s', expected '%s'",
-        m.header.frame_id.c_str(), base_frame_.c_str());
+        m->header.frame_id.c_str(), base_frame_.c_str());
       return;
     }
-    Perception p;
-    p.front = m.front_visible;
-    p.rear = m.rear_visible;
-    p.left = m.left_visible;
-    p.right = m.right_visible;
-    p.obstacles.reserve(m.obstacles.size());
-    for (const auto & o : m.obstacles) {
-      p.obstacles.push_back({o.x, o.y, o.vx, o.vy, o.radius});
-    }
-    perception_.set(std::move(p), m.header.stamp);
+    perception_.set(to_perception(*m), m->header.stamp);
+    perception_msg_ = std::move(m);
   }
 
   void tick()
@@ -133,8 +131,9 @@ private:
     const auto now = this->now();
     const double steady =
       std::chrono::duration<double>(SteadyClock::now().time_since_epoch()).count();
-    const Decision d = supervisor_.decide(
-      {command_.aged(now), odometry_.aged(now), perception_.aged(now)}, steady);
+    const Inputs inputs{command_.aged(now), odometry_.aged(now), perception_.aged(now)};
+    const auto last_stop = supervisor_.last_stop();
+    const Decision d = supervisor_.decide(inputs, steady);
 
     TwistStamped command;
     command.header.stamp = now;
@@ -150,6 +149,17 @@ private:
     status.time_to_collision = static_cast<float>(d.time_to_collision.value_or(-1.0));
     status_pub_->publish(status);
 
+    SupervisorTick tick;
+    tick.header = command.header;
+    tick.sequence = sequence_++;
+    tick.now = steady;
+    tick.config = to_msg(config_);
+    set_inputs(tick, inputs);
+    if (perception_msg_) {tick.perception = *perception_msg_;}
+    set_last_stop(tick, last_stop);
+    set_decision(tick, d);
+    tick_pub_->publish(tick);
+
     if (d.reason != last_reason_) {
       RCLCPP_INFO(get_logger(), "%s -> %s", last_reason_.c_str(), d.reason.c_str());
       last_reason_ = d.reason;
@@ -157,14 +167,18 @@ private:
   }
 
   std::string base_frame_;
+  Config config_;
   Supervisor supervisor_;
   Received<Twist> command_;
   Received<Twist> odometry_;
   Received<Perception> perception_;
+  TrackedObstacleArray::ConstSharedPtr perception_msg_;  // what perception_ came from
+  uint64_t sequence_{0};
   std::string last_reason_{"START"};
 
   rclcpp::Publisher<TwistStamped>::SharedPtr command_pub_;
   rclcpp::Publisher<SafetyStatus>::SharedPtr status_pub_;
+  rclcpp::Publisher<SupervisorTick>::SharedPtr tick_pub_;
   rclcpp::Subscription<TwistStamped>::SharedPtr command_sub_;
   rclcpp::Subscription<Odometry>::SharedPtr odometry_sub_;
   rclcpp::Subscription<TrackedObstacleArray>::SharedPtr perception_sub_;

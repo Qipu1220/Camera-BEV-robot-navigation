@@ -21,6 +21,7 @@ COPY ros2_ws/src/robot_interfaces/package.xml src/robot_interfaces/
 COPY ros2_ws/src/robot_navigation/package.xml src/robot_navigation/
 COPY ros2_ws/src/safety_supervisor/package.xml src/safety_supervisor/
 COPY ros2_ws/src/scenario_runner/package.xml src/scenario_runner/
+COPY ros2_ws/src/stop_events/package.xml src/stop_events/
 RUN apt-get update \
   && rosdep update --rosdistro jazzy \
   && rosdep install --rosdistro jazzy --from-paths src --ignore-src -y \

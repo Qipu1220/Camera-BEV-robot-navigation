@@ -2,8 +2,10 @@
 
 #include <limits>
 #include <stdexcept>
+#include <vector>
 
 #include "safety_supervisor/supervisor.hpp"
+#include "safety_supervisor/tick.hpp"
 
 using namespace safety_supervisor;  // NOLINT
 
@@ -182,4 +184,54 @@ TEST(Supervisor, RejectsUnsafeConfiguration)
   c = Config{};
   c.slow_ttc = 1.0;
   EXPECT_THROW(Supervisor{c}, std::invalid_argument);
+}
+
+TEST(Supervisor, ContinuesFromAnEarlierStop)
+{
+  Supervisor s{Config{}, 10.0};
+  EXPECT_EQ(s.decide(driving(1.0), 10.2).reason, "CLEAR_HOLD");
+  EXPECT_EQ(s.last_stop(), 10.0);
+  EXPECT_EQ(s.decide(driving(1.0), 10.6).action, Action::Go);
+  EXPECT_FALSE(s.last_stop());
+}
+
+TEST(Tick, KeepsConfiguration)
+{
+  // Distinct values, so that swapped fields are noticed.
+  const Config c{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13};
+  const Config r = to_config(to_msg(c));
+  EXPECT_EQ(
+    (std::vector<double>{r.half_length, r.half_width, r.margin, r.max_linear, r.max_angular,
+      r.max_decel, r.reaction_time, r.slow_ttc, r.degraded_linear, r.max_command_age,
+      r.max_perception_age, r.max_odometry_age, r.clear_hold}),
+    (std::vector<double>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13}));
+}
+
+TEST(Tick, KeepsInputs)
+{
+  robot_interfaces::msg::SupervisorTick m;
+  Inputs in;
+  in.command = {Twist{1.0, 2.0}, 0.1};
+  in.odometry.age = std::numeric_limits<double>::infinity();
+  in.perception = {Perception{}, 0.3};
+  set_inputs(m, in);
+  m.perception.front_visible = m.perception.left_visible = true;
+  m.perception.obstacles.resize(1);
+  m.perception.obstacles[0].x = 4.0F;
+  m.perception.obstacles[0].vy = -1.5F;
+
+  const Inputs r = to_inputs(m);
+  ASSERT_TRUE(r.command.value);
+  EXPECT_EQ(r.command.value->linear, 1.0);
+  EXPECT_EQ(r.command.value->angular, 2.0);
+  EXPECT_EQ(r.command.age, 0.1);
+  EXPECT_FALSE(r.odometry.value);
+  EXPECT_EQ(r.odometry.age, in.odometry.age);
+  ASSERT_TRUE(r.perception.value);
+  EXPECT_EQ(r.perception.age, 0.3);
+  EXPECT_TRUE(r.perception.value->front && r.perception.value->left);
+  EXPECT_FALSE(r.perception.value->rear || r.perception.value->right);
+  ASSERT_EQ(r.perception.value->obstacles.size(), 1u);
+  EXPECT_EQ(r.perception.value->obstacles[0].x, 4.0);
+  EXPECT_EQ(r.perception.value->obstacles[0].vy, -1.5);
 }

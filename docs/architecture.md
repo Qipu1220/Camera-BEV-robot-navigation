@@ -18,6 +18,7 @@ flowchart LR
   run -- cmd_vel_nav, odom --> sup
   sup -- cmd_vel --> base[Base controller / simulator]:::planned
   sup -- cmd_vel --> run
+  sup -- safety/tick --> rec[stop_events<br/>MCAP recorder]
   classDef planned stroke-dasharray: 5 5
 ```
 
@@ -38,6 +39,7 @@ data source changes.
 | `/tf` | `odom` → `base_link` → `lidar` | Same pose as `odom` |
 | `cmd_vel` | `geometry_msgs/TwistStamped` | Only the supervisor publishes this |
 | `safety/status` | `robot_interfaces/SafetyStatus` | Action, reason, time to collision |
+| `safety/tick` | `robot_interfaces/SupervisorTick` | Every decision with its exact inputs, for replay |
 
 ## BEV perception
 
@@ -119,6 +121,22 @@ Evaluated in order at 20 Hz. The first STOP wins.
    the path must stay clear for `clear_hold`. A planner that keeps requesting
    full speed at a static obstacle stays stopped; it must replan or slow down.
 
+## Stop events
+
+`stop_events` keeps the last seconds of the topics in `recorder.yaml` in memory and writes
+them to an MCAP bag when the supervisor turns motion into a stop.
+
+- The supervisor publishes `safety/tick`: inputs, their ages, its state, its parameters
+  and the decision. The other topics do not tell which messages it had at that moment.
+  The replay needs only these ticks; the rest is there for a person to look at.
+- The recorder is a process of its own, so a slow disk cannot delay the supervisor.
+- If the recorder is killed, replay the `.mcap` file itself: it holds nearly everything up
+  to that moment, but the bag has no `metadata.yaml`.
+- A planner that falls silent while the robot stands, as at a goal, is not an event.
+- Further stops extend a recording, up to `max_duration`.
+- `replay` runs the ticks through the current supervisor code. It answers whether that code
+  still decides the same, not where the robot would have gone after another decision.
+
 ## Limits
 
 - The supervisor is ordinary software, not a certified safety function. A real
@@ -138,4 +156,6 @@ Evaluated in order at 20 Hz. The first STOP wins.
 - The cameras sit at 1 m and their top image row looks straight ahead, so nothing above
   1 m is ever in an image. An overhang above that height is invisible.
 - `bev_node` cannot report cells that no camera sees, such as right next to the robot.
+- Stop recordings are never deleted; below `min_free_mb` new stops are not recorded. If the
+  supervisor itself dies, no recording starts. Camera images are not recorded by default.
 - The supervisor cannot react to an obstacle that perception does not report.

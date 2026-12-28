@@ -1,0 +1,16 @@
+stop_event_recorder:
+  ros__parameters:
+    before: 5.0         # recorded before the stop, s
+    after: 3.0          # recorded after the last stop, s
+    max_duration: 60.0  # repeated stops extend a recording up to this, s
+    # Nothing is recorded below this free space; old recordings are never deleted.
+    min_free_mb: 1024
+    # "topic type". safety/tick, which the replay needs, is always recorded.
+    # Camera images are left out: they show people, and take about 12 MB/s of memory.
+    topics:
+      - "cmd_vel_nav geometry_msgs/msg/TwistStamped"
+      - "cmd_vel geometry_msgs/msg/TwistStamped"
+      - "odom nav_msgs/msg/Odometry"
+      - "perception/obstacles robot_interfaces/msg/TrackedObstacleArray"
+      - "safety/status robot_interfaces/msg/SafetyStatus"
+      - "scan sensor_msgs/msg/LaserScan"

@@ -14,5 +14,6 @@ jobs:
       - run: docker compose build scenarios
       - run: docker compose run --rm --no-deps unit-tests
       - run: docker compose run --rm --build training-tests
-      - run: docker compose run --rm --no-deps scenarios
+      # Also records every stop and checks that its replay gives the same decisions.
+      - run: docker compose run --rm --no-deps -e RECORD_DIR=/tmp/recordings scenarios
       - run: docker compose run --rm --no-deps scenarios /repo/scripts/run_scenarios.sh --nav

@@ -12,7 +12,7 @@ and forklifts. The numbers are **targets**, not results.
 | UC-05 | Blind corners and forklifts | To be defined | Planned |
 | UC-06 | Approach a pallet or dock | ≤ 2 cm, ≤ 1° | Planned |
 | UC-07 | Run fully offline | No change with the network unplugged | Planned |
-| UC-08 | Record and replay stop events (MCAP) | Replay gives the same decision | Planned |
+| UC-08 | Record and replay stop events (MCAP) | Replay gives the same decision | Done in simulation, without camera images |
 
 ## Why 6 m
 
