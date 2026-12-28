@@ -23,3 +23,9 @@ def test_obstacles_are_in_the_robot_frame():
     world.yaw = math.pi / 2
     _, x, y, vx, vy = world.obstacles()[0]
     assert (x, y, vx, vy) == pytest.approx((2.0, 0.0, -1.0, 0.0))
+
+
+def test_an_actor_stops_at_its_stop_time():
+    actor = Actor(1.0, 0.0, vx=1.0, stop_time=2.0)
+    assert actor.state(1.0) == pytest.approx((2.0, 0.0, 1.0, 0.0))
+    assert actor.state(5.0) == pytest.approx((3.0, 0.0, 0.0, 0.0))

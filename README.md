@@ -5,8 +5,9 @@ ROS 2, TensorRT and Isaac Sim.
 
 > **Status: early development.** The safety layer works in a lightweight 2D
 > simulation with ground-truth obstacles. The camera pipeline runs on TensorRT with
-> a hand-made stand-in for the BEV model. There is no trained model, tracker, Nav2
-> or Isaac Sim yet, and nothing has run on a Jetson or a real robot.
+> a hand-made stand-in for the BEV model and tracks moving obstacles. There is no
+> trained model, Nav2 or Isaac Sim yet, and nothing has run on a Jetson or a real
+> robot.
 
 ## Try it
 
@@ -43,7 +44,7 @@ or temperature. Choose other cores with `JETSON_SIM_CPUS`.
 |---|---|
 | `ros2_ws/src/robot_interfaces` | Messages shared by perception, safety and simulation |
 | `ros2_ws/src/safety_supervisor` | C++ node that gates every velocity command |
-| `ros2_ws/src/bev_perception` | C++ TensorRT node: four camera images to obstacles |
+| `ros2_ws/src/bev_perception` | C++ TensorRT node: four camera images to tracked obstacles |
 | `ros2_ws/src/scenario_runner` | Closed-loop scenarios: obstacles, a crossing person, sensor faults |
 | `docs/` | [Architecture](docs/architecture.md), [use cases](docs/use-cases.md), [decisions](docs/adr) |
 
@@ -51,7 +52,7 @@ or temperature. Choose other cores with `JETSON_SIM_CPUS`.
 
 - [x] Safety supervisor, fault scenarios, CI
 - [x] TensorRT camera pipeline with a stand-in model
-- [ ] Obstacle tracking (velocity)
+- [x] Obstacle tracking (velocity)
 - [ ] Isaac Sim warehouse and Nav2 with simulated LiDAR
 - [ ] Ground-truth BEV from the simulator
 - [ ] BEV occupancy model trained on ±10 m indoor data

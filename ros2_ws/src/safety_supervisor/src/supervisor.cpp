@@ -145,13 +145,21 @@ Decision Supervisor::evaluate(const Inputs & in) const
   const auto measured_ttc = time_to_collision(config_, measured, seen, age, config_.slow_ttc);
   if (measured_ttc && (!ttc || *measured_ttc < *ttc)) {ttc = measured_ttc;}
   decision.time_to_collision = ttc;
-  if (!ttc) {return decision;}
 
   const double speed = std::max(std::abs(command.linear), std::abs(measured.linear));
   const double stopping_time = config_.reaction_time + speed / config_.max_decel;
   // Hysteresis: leaving STOP needs more room than staying in motion.
   const double threshold = stopping_time + (last_stop_ ? kReleaseTtc : 0.0);
-  if (*ttc <= threshold) {return stop("OBSTACLE", ttc);}
+  if (ttc && *ttc <= threshold) {return stop("OBSTACLE", ttc);}
+  // Someone who walks ahead can stop at any moment, so always keep the stopping
+  // distance that a static obstacle would need.
+  Perception halted = seen;
+  for (auto & o : halted.obstacles) {o.vx = o.vy = 0.0;}
+  for (const Twist & twist : {command, measured}) {
+    const auto halted_ttc = time_to_collision(config_, twist, halted, age, threshold);
+    if (halted_ttc && *halted_ttc <= threshold) {return stop("OBSTACLE", halted_ttc);}
+  }
+  if (!ttc) {return decision;}
   if (*ttc < config_.slow_ttc) {
     const double scale = std::clamp(
       (*ttc - stopping_time) / (config_.slow_ttc - stopping_time), kMinSlowScale, 1.0);

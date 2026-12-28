@@ -6,6 +6,7 @@
   <maintainer email="maintainer@example.com">TODO</maintainer>
   <license>TODO: License declaration</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>nav_msgs</depend>
   <depend>rclcpp</depend>
   <depend>robot_interfaces</depend>
   <depend>sensor_msgs</depend>
