@@ -1,8 +1,9 @@
 import numpy as np
 import pytest
 
+from scenario_runner.bev import cell_centres
 from scenario_runner.cameras import OBSTACLE, Renderer, project
-from scenario_runner.make_proxy_model import CELLS, RESOLUTION, floor_grid
+from scenario_runner.make_proxy_model import floor_grid
 from scenario_runner.world import HALF_LENGTH, HALF_WIDTH
 
 
@@ -19,7 +20,6 @@ def test_a_disc_is_drawn_where_it_projects(camera, x, y):
 
 def test_cameras_leave_no_gap_around_the_robot():
     _, mask = floor_grid()
-    centres = (np.arange(CELLS) + 0.5 - CELLS / 2) * RESOLUTION
-    x, y = np.meshgrid(centres, centres, indexing="ij")
+    x, y = cell_centres()
     near = (abs(x) < HALF_LENGTH + 0.3) & (abs(y) < HALF_WIDTH + 0.3)
     assert mask.max(axis=0)[0][~near].all()

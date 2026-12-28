@@ -3,10 +3,13 @@
 import array
 import math
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 
+import numpy as np
 from action_msgs.msg import GoalStatus
 from geometry_msgs.msg import TransformStamped
+from nav_msgs.msg import OccupancyGrid
 from nav2_msgs.action import NavigateToPose
 from nav2_msgs.srv import ClearEntireCostmap
 from rclpy.action import ActionClient
@@ -16,7 +19,7 @@ from std_srvs.srv import Trigger
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 from visualization_msgs.msg import Marker, MarkerArray
 
-from scenario_runner import lidar
+from scenario_runner import bev, lidar
 from scenario_runner.run import DT, IDLE, PERCEPTION_EVERY, SECTORS, Runner
 from scenario_runner.world import HALF_LENGTH, HALF_WIDTH, MARGIN, Actor, World, shelf
 
@@ -24,6 +27,7 @@ ACTOR_HEIGHT = 1.8  # in Isaac Sim, m
 LOW_HEIGHT = 0.15  # below the LiDAR plane at 0.2 m
 SENSOR_YIELD = 0.9  # share of the requested scans and images that must arrive
 SCAN_SLACK = 0.05  # range error allowed when checking the margin with the scan, m
+BEV_AGREEMENT = 0.95  # share of the scan returns in known cells that the grid confirms
 GOAL_TOLERANCE = 0.35  # Nav2 stops within 0.25 m, then the robot brakes
 
 
@@ -188,20 +192,52 @@ class IsaacRunner(NavRunner):
 
     def __init__(self, camera=False):
         super().__init__(camera)
-        self.scan_count = 0
-        self.scan_clearance = math.inf  # to anything, including the warehouse itself
-        self.image_counts = dict.fromkeys(SECTORS, 0)
+        self._reset_sensors()
         self.scene_pub = self.create_publisher(MarkerArray, "sim/scene", 1)
         self.create_subscription(LaserScan, "scan", self._on_scan, qos_profile_sensor_data)
+        self.create_subscription(
+            OccupancyGrid, "sim/bev", self._on_bev, qos_profile_sensor_data)
         for sector in SECTORS:
             self.create_subscription(
                 Image, f"camera/{sector}/image",
                 lambda _, s=sector: self._on_image(s), qos_profile_sensor_data)
 
+    def _reset_sensors(self):
+        self.scan_count = 0
+        self.scan_clearance = math.inf  # to anything, including the warehouse itself
+        self.image_counts = dict.fromkeys(SECTORS, 0)
+        self.bev_count = 0
+        self.bev_votes = Counter()  # scan returns that the grids confirm or contradict
+        self.unpaired = {}  # stamp -> scan or grid that waits for the other
+
     def _on_scan(self, msg):
         self.scan_count += 1
+        self._pair(msg)
         self.scan_clearance = min(self.scan_clearance, lidar.clearance(
             msg.ranges, HALF_LENGTH, HALF_WIDTH))
+
+    def _on_bev(self, msg):
+        self.bev_count += 1
+        self._pair(msg)
+
+    def _pair(self, msg):
+        """Compare the scan and the grid of the same scene, whichever comes last."""
+        stamp = (msg.header.stamp.sec, msg.header.stamp.nanosec)
+        other = self.unpaired.pop(stamp, None)
+        if other is None:
+            self.unpaired[stamp] = msg
+            if len(self.unpaired) > 10:  # its partner was dropped
+                self.unpaired.pop(next(iter(self.unpaired)))
+            return
+        scan, grid = (msg, other) if isinstance(msg, LaserScan) else (other, msg)
+        cells = np.array(grid.data, dtype=np.int8).reshape(bev.CELLS, bev.CELLS).T
+        ranges = np.array(scan.ranges)
+        hit = np.isfinite(ranges)
+        confirmed, contradicted = bev.compare_with_scan(
+            cells, ranges[hit] * np.cos(lidar.ANGLES[hit]),
+            ranges[hit] * np.sin(lidar.ANGLES[hit]))
+        self.bev_votes.update(returns=int(hit.sum()), confirmed=confirmed,
+                              contradicted=contradicted)
 
     def _on_image(self, sector):
         self.image_counts[sector] += 1
@@ -242,15 +278,15 @@ class IsaacRunner(NavRunner):
         return super().wait_for_nav2(timeout)
 
     def _drive(self, world, scenario, request, until=lambda: False):
-        self.scan_count = 0
-        self.scan_clearance = math.inf
-        self.image_counts = dict.fromkeys(SECTORS, 0)
+        self._reset_sensors()
         clearance = super()._drive(world, scenario, request, until)
         # Taken now, because the robot is parked at the start again after the drive.
         self.sensors = {
             "expected": round(world.t / (DT * PERCEPTION_EVERY)),
             "scans": self.scan_count,
             "images": dict(self.image_counts),
+            "bev_grids": self.bev_count,
+            "bev_votes": dict(self.bev_votes),
             "min_scan_clearance_m": None if math.isinf(self.scan_clearance)
             else round(self.scan_clearance, 2)}
         return clearance
@@ -258,10 +294,16 @@ class IsaacRunner(NavRunner):
     def _sensor_checks(self):
         enough = SENSOR_YIELD * self.sensors["expected"]
         gap = self.sensors["min_scan_clearance_m"]
+        votes = self.bev_votes
+        judged = votes["confirmed"] + votes["contradicted"]
         return {
             "scan_margin_kept": gap is None or gap >= MARGIN - SCAN_SLACK,
             "scans_received": self.sensors["scans"] >= enough,
             "images_received": min(self.sensors["images"].values()) >= enough,
+            "bev_received": self.sensors["bev_grids"] >= enough,
+            # The scan comes from ray casts, the grid from overlap tests.
+            "bev_matches_scan": votes["confirmed"] >= BEV_AGREEMENT * judged
+            and (judged > 0 or votes["returns"] == 0),
         }
 
     def run(self, scenario):
