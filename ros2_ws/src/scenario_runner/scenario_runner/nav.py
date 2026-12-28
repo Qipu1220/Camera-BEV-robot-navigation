@@ -64,6 +64,33 @@ NAV_SCENARIOS = [
 ]
 
 
+def scene_message(world, stamp):
+    """Describe the scene to Isaac Sim; the first marker is the robot, the others are actors."""
+    robot = Marker(ns="robot", type=Marker.CUBE)
+    robot.pose.position.x, robot.pose.position.y = world.x, world.y
+    robot.pose.orientation.z = math.sin(world.yaw / 2)
+    robot.pose.orientation.w = math.cos(world.yaw / 2)
+    markers = [robot]
+    for i, actor in enumerate(world.actors):
+        if world.t < actor.visible_from:
+            continue
+        x, y, vx, vy = actor.state(world.t)
+        heading = math.atan2(vy, vx)
+        height = ACTOR_HEIGHT if actor.lidar_visible else LOW_HEIGHT
+        marker = Marker(ns=str(actor.class_id), id=i, type=Marker.CYLINDER)
+        marker.pose.position.x, marker.pose.position.y = float(x), float(y)
+        marker.pose.position.z = height / 2
+        marker.pose.orientation.z = math.sin(heading / 2)
+        marker.pose.orientation.w = math.cos(heading / 2)
+        marker.scale.x = marker.scale.y = 2.0 * actor.radius
+        marker.scale.z = height
+        markers.append(marker)
+    for marker in markers:
+        marker.header.stamp = stamp
+        marker.header.frame_id = "odom"
+    return MarkerArray(markers=markers)
+
+
 class NavRunner(Runner):
     """Sends goals to Nav2 instead of publishing velocities."""
 
@@ -243,30 +270,7 @@ class IsaacRunner(NavRunner):
         self.image_counts[sector] += 1
 
     def _publish_scan(self, world, stamp):
-        """Send the scene; the first marker is the robot, the others are actors."""
-        robot = Marker(ns="robot", type=Marker.CUBE)
-        robot.pose.position.x, robot.pose.position.y = world.x, world.y
-        robot.pose.orientation.z = math.sin(world.yaw / 2)
-        robot.pose.orientation.w = math.cos(world.yaw / 2)
-        markers = [robot]
-        for i, actor in enumerate(world.actors):
-            if world.t < actor.visible_from:
-                continue
-            x, y, vx, vy = actor.state(world.t)
-            heading = math.atan2(vy, vx)
-            height = ACTOR_HEIGHT if actor.lidar_visible else LOW_HEIGHT
-            marker = Marker(ns=str(actor.class_id), id=i, type=Marker.CYLINDER)
-            marker.pose.position.x, marker.pose.position.y = float(x), float(y)
-            marker.pose.position.z = height / 2
-            marker.pose.orientation.z = math.sin(heading / 2)
-            marker.pose.orientation.w = math.cos(heading / 2)
-            marker.scale.x = marker.scale.y = 2.0 * actor.radius
-            marker.scale.z = height
-            markers.append(marker)
-        for marker in markers:
-            marker.header.stamp = stamp
-            marker.header.frame_id = "odom"
-        self.scene_pub.publish(MarkerArray(markers=markers))
+        self.scene_pub.publish(scene_message(world, stamp))
 
     def wait_for_nav2(self, timeout=60.0):
         deadline = time.monotonic() + timeout

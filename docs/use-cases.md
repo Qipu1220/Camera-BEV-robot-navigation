@@ -5,7 +5,7 @@ and forklifts. The numbers are **targets**, not results.
 
 | ID | Use case | Target | Status |
 |---|---|---|---|
-| UC-01 | Detect obstacles and free space; unknown is never free | Recall ≥ 99% for objects ≥ 10 cm within 5 m, ≥ 10 Hz | Planned |
+| UC-01 | Detect obstacles and free space; unknown is never free | Recall ≥ 99% for objects ≥ 10 cm within 5 m, ≥ 10 Hz | Training code done, no trained model |
 | UC-02 | Detect, track and yield to people | Recall ≥ 99.5% within 6 m | Tracking done on simulated discs, no person detector |
 | UC-03 | Slow or stop before a collision | Camera to command p99 ≤ 200 ms | Decision logic done, ground-truth input |
 | UC-04 | Degrade safely on sensor or node faults | Every injected fault reaches the right state | Sector loss and stale input done |

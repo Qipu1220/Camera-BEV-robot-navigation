@@ -15,5 +15,7 @@ RUN apt-get update \
 COPY ros2_ws/src src
 RUN . /opt/ros/jazzy/setup.sh && colcon build --event-handlers console_direct+
 COPY scripts /repo/scripts
+# A new volume takes these permissions; Isaac Sim and the recorder are not root.
+RUN install -d -m 1777 /data
 
 CMD ["/repo/scripts/run_scenarios.sh"]

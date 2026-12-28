@@ -13,5 +13,6 @@ jobs:
       - uses: actions/checkout@v4
       - run: docker compose build scenarios
       - run: docker compose run --rm --no-deps unit-tests
+      - run: docker compose run --rm --build training-tests
       - run: docker compose run --rm --no-deps scenarios
       - run: docker compose run --rm --no-deps scenarios /repo/scripts/run_scenarios.sh --nav

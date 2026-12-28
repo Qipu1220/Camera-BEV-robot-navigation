@@ -20,5 +20,6 @@ setup(
     entry_points={"console_scripts": [
         "run = scenario_runner.run:main",
         "make_proxy_model = scenario_runner.make_proxy_model:main",
+        "record_dataset = scenario_runner.record:main",
     ]},
 )

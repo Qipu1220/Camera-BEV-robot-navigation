@@ -1,7 +1,6 @@
 bev_perception:
   ros__parameters:
     base_frame: base_link
-    model_path: /repo/models/proxy_bev.onnx
     fp16: true
     grid_resolution: 0.1   # metres per cell; must match the model
     threshold: 0.5
