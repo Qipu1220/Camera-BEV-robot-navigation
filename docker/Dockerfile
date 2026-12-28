@@ -2,6 +2,7 @@ FROM ros:jazzy-ros-base
 
 WORKDIR /repo/ros2_ws
 # Copy manifests first so that dependencies are cached across code changes.
+COPY ros2_ws/src/bev_perception/package.xml src/bev_perception/
 COPY ros2_ws/src/robot_interfaces/package.xml src/robot_interfaces/
 COPY ros2_ws/src/safety_supervisor/package.xml src/safety_supervisor/
 COPY ros2_ws/src/scenario_runner/package.xml src/scenario_runner/
