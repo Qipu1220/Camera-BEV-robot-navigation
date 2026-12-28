@@ -1,0 +1,169 @@
+"""Scenarios where Nav2 plans on simulated LiDAR and the supervisor has the last word."""
+
+import array
+import math
+import time
+from dataclasses import dataclass, field
+
+from action_msgs.msg import GoalStatus
+from geometry_msgs.msg import TransformStamped
+from nav2_msgs.action import NavigateToPose
+from nav2_msgs.srv import ClearEntireCostmap
+from rclpy.action import ActionClient
+from rclpy.qos import qos_profile_sensor_data
+from sensor_msgs.msg import LaserScan
+from std_srvs.srv import Trigger
+from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
+
+from scenario_runner import lidar
+from scenario_runner.run import DT, IDLE, PERCEPTION_EVERY, Runner
+from scenario_runner.world import MARGIN, Actor, World, shelf
+
+GOAL_TOLERANCE = 0.35  # Nav2 stops within 0.25 m, then the robot brakes
+
+
+@dataclass
+class NavScenario:
+    name: str
+    goal: tuple  # (x, y) in the odometry frame, facing +x
+    expect_arrival: bool
+    expected_reason: str = "CLEAR"  # must be reported at least once
+    actors: list = field(default_factory=list)
+    duration: float = 40.0  # time limit
+    camera_lost: dict = field(default_factory=dict)  # sector -> time
+    perception_frozen_at: float = math.inf
+
+
+NAV_SCENARIOS = [
+    NavScenario("nav_clear", (6.0, 0.0), True),
+    # The same kind of pallet that ends `static_pallet`: Nav2 drives around it.
+    NavScenario("nav_around_pallet", (8.0, 0.0), True,
+                actors=[Actor(4.0, 0.0, radius=0.6, class_id=3)]),
+    # Down one aisle, around the end of the shelf, to the next aisle.
+    NavScenario("nav_next_aisle", (2.0, 3.6), True,
+                actors=shelf(-2.0, 5.0, 1.8) + shelf(-2.0, 8.0, -1.8), duration=60.0),
+    # Steps out from behind a shelf: the supervisor stops, then Nav2 continues.
+    NavScenario("nav_person_emerging", (8.0, 0.0), True, "OBSTACLE",
+                actors=[Actor(3.5, 2.0, vy=-1.6, class_id=1, start_time=2.0,
+                              visible_from=2.2)]),
+    # Lower than the LiDAR plane, so Nav2 plans straight through it.
+    NavScenario("nav_low_pallet", (8.0, 0.0), False, "OBSTACLE",
+                actors=[Actor(4.0, 0.0, radius=0.6, class_id=3, lidar_visible=False)],
+                duration=20.0),
+    NavScenario("nav_front_camera_lost", (8.0, 0.0), False, "BLIND_DIRECTION",
+                camera_lost={"front": 3.0}, duration=15.0),
+]
+
+
+class NavRunner(Runner):
+    """Sends goals to Nav2 instead of publishing velocities."""
+
+    def __init__(self, camera=False):
+        super().__init__(camera)
+        self.scan_pub = self.create_publisher(LaserScan, "scan", qos_profile_sensor_data)
+        self.tf = TransformBroadcaster(self)
+        self.static_tf = StaticTransformBroadcaster(self)
+        mount = TransformStamped()
+        mount.header.stamp = self.get_clock().now().to_msg()
+        mount.header.frame_id = "base_link"
+        mount.child_frame_id = "lidar"
+        mount.transform.translation.z = 0.2
+        mount.transform.rotation.w = 1.0
+        self.static_tf.sendTransform(mount)
+        self.navigate = ActionClient(self, NavigateToPose, "navigate_to_pose")
+        self.nav_active = self.create_client(
+            Trigger, "lifecycle_manager_navigation/is_active")
+        self.clear_clients = [
+            self.create_client(ClearEntireCostmap, f"{c}/clear_entirely_{c}")
+            for c in ("global_costmap", "local_costmap")]
+
+    def _publish(self, world, scenario, request, with_perception):
+        stamp = super()._publish(world, scenario, None, with_perception)
+        tf = TransformStamped()
+        tf.header.stamp = stamp
+        tf.header.frame_id = "odom"
+        tf.child_frame_id = "base_link"
+        tf.transform.translation.x = world.x
+        tf.transform.translation.y = world.y
+        tf.transform.rotation.z = math.sin(world.yaw / 2)
+        tf.transform.rotation.w = math.cos(world.yaw / 2)
+        self.tf.sendTransform(tf)
+        if with_perception:
+            self._publish_scan(world, stamp)
+        return stamp
+
+    def _publish_scan(self, world, stamp):
+        discs = [(x, y, actor.radius) for actor, x, y, _, _ in world.obstacles()
+                 if actor.lidar_visible and world.t >= actor.visible_from]
+        msg = LaserScan(
+            angle_min=float(lidar.ANGLES[0]), angle_max=float(lidar.ANGLES[-1]),
+            angle_increment=2 * math.pi / lidar.BEAMS,
+            range_min=0.0, range_max=lidar.MAX_RANGE)
+        msg.header.stamp = stamp
+        msg.header.frame_id = "lidar"
+        msg.ranges = array.array("f", lidar.scan(discs))
+        self.scan_pub.publish(msg)
+
+    def _park_until(self, future, timeout):
+        """Keep the sensors of a parked robot alive while waiting; True when done."""
+        deadline = time.monotonic() + timeout
+        while not future.done() and time.monotonic() < deadline:
+            self._park(PERCEPTION_EVERY)
+        return future.done()
+
+    def wait_for_nav2(self, timeout=60.0):
+        """Nav2 only activates once it receives transforms, so publish them."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            self._park(PERCEPTION_EVERY)
+            if not self.nav_active.service_is_ready():
+                continue
+            future = self.nav_active.call_async(Trigger.Request())
+            if self._park_until(future, 2.0) and future.result().success:
+                return self.navigate.server_is_ready()
+        return False
+
+    def run(self, scenario):
+        # Move the robot back to the start and forget the previous obstacles.
+        self._park(50)
+        cleared = [c.call_async(ClearEntireCostmap.Request()) for c in self.clear_clients]
+        if not all(self._park_until(future, 5.0) for future in cleared):
+            raise RuntimeError("Nav2 did not clear its costmaps")
+        self._park(25)
+
+        goal = NavigateToPose.Goal()
+        goal.pose.header.frame_id = "odom"
+        goal.pose.pose.position.x, goal.pose.pose.position.y = map(float, scenario.goal)
+        goal.pose.pose.orientation.w = 1.0
+        accepted = self.navigate.send_goal_async(goal)
+        if not self._park_until(accepted, 5.0) or not accepted.result().accepted:
+            raise RuntimeError("Nav2 did not accept the goal")
+        handle = accepted.result()
+        result = handle.get_result_async()
+
+        world = World(scenario.actors)
+        clearance = self._drive(world, scenario, None, until=result.done)
+        travel_time = world.t
+        succeeded = result.done() and result.result().status == GoalStatus.STATUS_SUCCEEDED
+        if not result.done():
+            handle.cancel_goal_async()
+            if not self._park_until(result, 10.0):
+                raise RuntimeError("Nav2 did not cancel the goal")
+
+        distance = math.dist((world.x, world.y), scenario.goal)
+        arrived = succeeded and distance <= GOAL_TOLERANCE
+        checks = {
+            "margin_kept": clearance >= MARGIN,
+            "expected_reason": scenario.expected_reason in self.reasons,
+            "moved": math.hypot(world.x, world.y) > 0.5,
+            "arrival": arrived == scenario.expect_arrival,
+        }
+        return {
+            "scenario": scenario.name,
+            "passed": all(checks.values()),
+            "checks": checks,
+            "min_clearance_m": None if math.isinf(clearance) else round(clearance, 2),
+            "goal_distance_m": round(distance, 2),
+            "time_s": round(travel_time, 1),
+            "reasons": list(self.reasons),
+        }

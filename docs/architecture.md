@@ -9,7 +9,8 @@ flowchart LR
   run -- odom --> bev
   bev -- perception/obstacles --> sup[safety_supervisor]
   bev --> costmap[Nav2 costmap plugin]:::planned
-  costmap --> nav[Nav2]:::planned
+  costmap --> nav[Nav2]
+  run -- scan, odom, tf --> nav
   nav -- cmd_vel_nav --> sup
   run[scenario_runner<br/>2D world, ground truth] -- perception/obstacles --> sup
   run -- cmd_vel_nav, odom --> sup
@@ -28,7 +29,9 @@ data source changes.
 | `perception/obstacles` | `robot_interfaces/TrackedObstacleArray` | In `base_link`; stamped with **capture** time |
 | `camera/{front,rear,left,right}/image` | `sensor_msgs/Image` | Packed `rgb8` at the model input size; stamped with capture time |
 | `odom` | `nav_msgs/Odometry` | Measured velocity and pose; the pose may drift but must not jump |
+| `scan` | `sensor_msgs/LaserScan` | Beams that hit nothing read infinity; Nav2 plans on this |
 | `cmd_vel_nav` | `geometry_msgs/TwistStamped` | Planner request; Nav2 needs `enable_stamped_cmd_vel: true` |
+| `/tf` | `odom` → `base_link` → `lidar` | Same pose as `odom` |
 | `cmd_vel` | `geometry_msgs/TwistStamped` | Only the supervisor publishes this |
 | `safety/status` | `robot_interfaces/SafetyStatus` | Action, reason, time to collision |
 
@@ -47,6 +50,18 @@ data source changes.
   their visible centre moves with the view. Without odometry everything does.
 - `make_proxy_model` writes the stand-in model. It is not trained: it projects the
   floor and looks for the red discs that `scenario_runner --camera` draws.
+
+## Navigation
+
+`robot_navigation` configures Nav2: NavFn plans, Regulated Pure Pursuit follows the
+path. Its `cmd_vel` is remapped to `cmd_vel_nav`, so the supervisor has the last word.
+
+- There is no map or localisation. Both costmaps are in the odometry frame and hold
+  what the LiDAR has seen; unseen space is treated as passable when planning.
+- The Nav2 footprint is padded by more than the supervisor's margin. Otherwise Nav2
+  would plan paths on which the supervisor stops the robot.
+- Nav2 does not know why the robot was stopped. If that lasts, it runs its recovery
+  behaviors, which also pass through the supervisor.
 
 ## Supervisor rules
 
@@ -69,6 +84,9 @@ Evaluated in order at 20 Hz. The first STOP wins.
   robot also needs an independent hardware stop (safety-rated sensor, E-stop)
   and a motor controller that halts when `cmd_vel` stops arriving.
 - Obstacles are circles with constant velocity; the base is differential drive.
+- Nav2 sees only the LiDAR plane. At an object below it, such as an empty pallet,
+  the supervisor stops the robot and the goal is not reached (`nav_low_pallet`). The
+  planned costmap plugin is meant to close this gap.
 - The tracker has only been tested on simulated discs. For the first 0.2 s, and while
   someone touches a shelf or another large object in the grid, a moving person
   counts as static. Two people who touch are one object.
